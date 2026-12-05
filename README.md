@@ -290,10 +290,8 @@ AiMi logerr    # 只看报错行（ERROR / WARN / FATAL / PANIC）
 `change` 有两种写法，效果一样：
 
 ```bash
-AiMi change VLESS-REALITY-443 id 新uuid
-```
-```bash
-AiMi passwd Hysteria2-443 新密码
+AiMi change VLESS-REALITY-443 id 新UUID
+AiMi id VLESS-REALITY-443 新UUID
 ```
 
 第二种是快捷写法：第一个参数不是已知命令时，脚本会把它当成 `change` 的子项来执行。13 种子项如下：
