@@ -290,7 +290,7 @@ AiMi logerr    # 只看报错行（ERROR / WARN / FATAL / PANIC）
 `change` 有两种写法，效果一样：
 
 ```bash
-AiMi change VLESS-REALITY-443 id 新uuid
+AiMi change Hysteria2-443 passwd 新密码
 ```
 ```bash
 AiMi passwd Hysteria2-443 新密码
