@@ -53,7 +53,9 @@ is_log_dir=/var/log/$is_core
 is_sh_bin=/usr/local/bin/$is_sh_name
 is_sh_dir=$is_core_dir/sh
 is_sh_repo=$author/AiMi
-is_pkg="wget unzip tar"
+is_gh_url="${GITHUB_MIRROR:-https://github.com}"
+is_gh_api_url="${GITHUB_API_MIRROR:-https://api.github.com}"
+is_pkg="wget tar"
 is_config_json=$is_core_dir/config.json
 tmp_var_lists=(
     tmpcore
@@ -100,6 +102,7 @@ show_help() {
     echo -e "  -p, --proxy <addr>              使用代理下载, e.g., -p http://127.0.0.1:30666 or -p socks5://127.0.0.1:30666"
     echo -e "  -v, --core-version <ver>        自定义 $is_core_name 版本, e.g., -v v1.8.13"
     echo -e "  -h, --help                      显示此帮助界面\n"
+    echo -e "  环境变量 GITHUB_MIRROR / GITHUB_API_MIRROR 可指定下载镜像, e.g., GITHUB_MIRROR=https://ghproxy.com/https://github.com"
     exit 0
 }
 install_pkg() {
@@ -136,20 +139,21 @@ install_pkg() {
 download() {
     case $1 in
     core)
-        [[ ! $is_core_ver ]] && is_core_ver=$(_wget -qO- "https://api.github.com/repos/${is_core_repo}/releases/latest?v=$RANDOM" | grep tag_name | egrep -o 'v([0-9.]+)')
-        [[ $is_core_ver ]] && link="https://github.com/${is_core_repo}/releases/download/${is_core_ver}/${is_core}-${is_core_ver:1}-linux-${is_arch}.tar.gz"
+        [[ ! $is_core_ver ]] && is_core_ver=$(_wget -qO- "${is_gh_api_url}/repos/${is_core_repo}/releases/latest?v=$RANDOM" | grep tag_name | egrep -o 'v([0-9.]+)')
+        [[ ! $is_core_ver ]] && is_core_ver=$(_wget -qO- "${is_gh_url}/${is_core_repo}/releases/latest" | egrep -o 'releases/tag/v[0-9.]+' | head -n1 | egrep -o 'v[0-9.]+')
+        [[ $is_core_ver ]] && link="${is_gh_url}/${is_core_repo}/releases/download/${is_core_ver}/${is_core}-${is_core_ver:1}-linux-${is_arch}.tar.gz"
         name=$is_core_name
         tmpfile=$tmpcore
         is_ok=$is_core_ok
         ;;
     sh)
-        link=https://github.com/${is_sh_repo}/releases/latest/download/code.tar.gz
+        link=${is_gh_url}/${is_sh_repo}/releases/latest/download/code.tar.gz
         name="$is_sh_name 脚本"
         tmpfile=$tmpsh
         is_ok=$is_sh_ok
         ;;
     jq)
-        link=https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-$is_arch
+        link=${is_gh_url}/jqlang/jq/releases/download/jq-1.8.1/jq-linux-$is_arch
         name="jq"
         tmpfile=$tmpjq
         is_ok=$is_jq_ok
@@ -157,8 +161,10 @@ download() {
     esac
     [[ $link ]] && {
         msg warn "下载 ${name} > ${link}"
-        if _wget -t 3 -q -c $link -O $tmpfile; then
+        if _wget -t 3 --show-progress -c "$link" -O "$tmpfile"; then
             mv -f $tmpfile $is_ok
+        else
+            msg err "下载 ${name} 失败: ${link}"
         fi
     }
 }
@@ -166,6 +172,7 @@ get_ip() {
     local ip_line
     ip_line=$(_wget -4 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
     [[ -z $ip_line ]] && ip_line=$(_wget -6 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
+    [[ -z $ip_line ]] && ip_line=$(hostname -I 2>/dev/null | awk '{print $1}')
     [[ $ip_line ]] && export ip="$ip_line"
 }
 check_status() {
@@ -251,6 +258,14 @@ pass_args() {
 exit_and_del_tmpdir() {
     rm -rf $tmpdir
     [[ ! $1 ]] && {
+        msg warn "回滚本次安装已创建的内容..."
+        systemctl disable $is_core --now &>/dev/null
+        [[ $is_core_dir ]] && rm -rf $is_core_dir
+        [[ $is_log_dir ]] && rm -rf $is_log_dir
+        rm -f $is_sh_bin ${is_sh_bin/$is_sh_name/万物} /lib/systemd/system/$is_core.service
+        [[ $jq_not_found ]] && rm -f /usr/bin/jq
+        sed -i '/^alias AiMi=\/usr\/local\/bin\/AiMi$/d;/^alias 万物=\/usr\/local\/bin\/AiMi$/d' /root/.bashrc 2>/dev/null
+        systemctl daemon-reload &>/dev/null
         msg err "哦豁.."
         msg err "安装过程出现错误..."
         echo -e "反馈问题) https://github.com/${is_sh_repo}/issues"
@@ -310,10 +325,7 @@ main() {
             exit_and_del_tmpdir
         }
     fi
-    [[ ! $ip ]] && {
-        msg err "获取服务器 IP 失败."
-        exit_and_del_tmpdir
-    }
+    [[ ! $ip ]] && msg warn "获取服务器 IP 失败, 继续安装."
     mkdir -p $is_sh_dir
     if [[ $local_install ]]; then
         cp -rf $PWD/* $is_sh_dir

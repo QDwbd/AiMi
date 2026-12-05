@@ -17,7 +17,7 @@ import $is_caddy_conf/*.conf
 import $is_caddy_dir/sites/*.conf
 EOF
         ;;
-    *ws*)
+    *ws* | *httpupgrade* | httpupgrade)
         cat >${is_caddy_site_file} <<<"
 ${host}:${is_https_port} {
     reverse_proxy ${path} 127.0.0.1:${port}
@@ -28,13 +28,6 @@ ${host}:${is_https_port} {
         cat >${is_caddy_site_file} <<<"
 ${host}:${is_https_port} {
     reverse_proxy ${path} h2c://127.0.0.1:${port}
-    import ${is_caddy_site_file}.add
-}"
-        ;;
-    *httpupgrade* | httpupgrade)
-        cat >${is_caddy_site_file} <<<"
-${host}:${is_https_port} {
-    reverse_proxy ${path} 127.0.0.1:${port}
     import ${is_caddy_site_file}.add
 }"
         ;;
@@ -55,7 +48,7 @@ ${host}:${is_https_port} {
     *quic*)
 
         warn "QUIC 传输无法由 Caddy 反代, 已跳过 Caddy 站点配置."
-        return
+        return 1
         ;;
     proxy)
         cat >${is_caddy_site_file}.add <<<"
@@ -77,4 +70,15 @@ ${is_cert_domain}:${is_https_port} {
     [[ $1 != "new" && $1 != 'proxy' && $1 != 'cert' ]] && {
         [[ ! -f ${is_caddy_site_file}.add ]] && echo "#" >${is_caddy_site_file}.add
     }
+    if [[ $1 != "new" && -f $is_caddyfile && -x $is_caddy_bin ]]; then
+        is_caddy_validate_file=$is_caddy_site_file
+        [[ $1 == "proxy" ]] && is_caddy_validate_file=${is_caddy_site_file}.add
+        is_caddy_validate_out=$($is_caddy_bin validate --config $is_caddyfile --adapter caddyfile 2>&1)
+        if [[ $? != 0 ]]; then
+            rm -f "$is_caddy_validate_file"
+            [[ $is_caddy_validate_out ]] && msg "$is_caddy_validate_out"
+            err "Caddy 配置校验失败，已删除 $is_caddy_validate_file"
+            return 1
+        fi
+    fi
 }

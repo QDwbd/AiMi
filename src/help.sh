@@ -4,7 +4,6 @@ show_help() {
         $is_core_bin help $1 ${@:2}
         ;;
     *)
-        [[ $1 ]] && warn "未知选项 '$1'"
         msg "$is_sh_name script $is_sh_ver by $author"
         msg "Usage: $is_sh_name [options]... [args]... "
         msg
@@ -38,7 +37,7 @@ show_help() {
             "   port [name] [port | auto]                       更改端口"
             "   path [name] [path | auto]                       更改路径"
             "   passwd [name] [password | auto]                 更改密码"
-            "   key [name] [Private key | atuo] [Public key]    更改密钥"
+            "   key [name] [Private key | auto] [Public key]    更改密钥"
             "   method [name] [method | auto]                   更改加密方式"
             "   sni [name] [ ip | domain]                       更改 serverName"
             "   new [name] [...]                                更改协议"
@@ -58,7 +57,9 @@ show_help() {
             "   s, status                                       运行状态"
             "   start, stop, restart [caddy]                    启动, 停止, 重启"
             "   t, test                                         测试运行"
-            "   reinstall                                       重装脚本\n"
+            "   reinstall                                       重装脚本"
+            "   backup, bak                                     备份配置"
+            "   restore, rst                                    恢复配置 (默认最新备份)\n""
             "测试:"
             "   debug [name]                                    显示一些 debug 信息, 仅供参考"
             "   gen [...]                                       同等于 add, 但只显示 JSON 内容, 不创建文件, 测试使用"
@@ -69,6 +70,20 @@ show_help() {
             "   [...] [...]                                     兼容绝大多数的 $is_core_name 命令, 例如: $is_sh_name generate uuid"
             "   h, help                                         显示此帮助界面\n"
         )
+        if [[ $1 ]]; then
+            is_help_key=${1,,}
+            is_help_hits=()
+            for v in "${help_info[@]}"; do
+                [[ " $v " == *" $is_help_key "* || " $v " == *" $is_help_key,"* ]] && is_help_hits+=("$v")
+            done
+            if [[ ${#is_help_hits[@]} -gt 0 ]]; then
+                for v in "${is_help_hits[@]}"; do
+                    msg "$v"
+                done
+                return
+            fi
+            warn "未知选项 '$1'"
+        fi
         for v in "${help_info[@]}"; do
             msg "$v"
         done

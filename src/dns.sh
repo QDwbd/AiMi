@@ -8,6 +8,26 @@ is_dns_list=(
     none
 )
 
+dns_alias() {
+    case ${1,,} in
+    11 | 1111)
+        echo "${is_dns_list[0]}"
+        ;;
+    88 | 8888)
+        echo "${is_dns_list[1]}"
+        ;;
+    gg | google)
+        echo "${is_dns_list[2]}"
+        ;;
+    cf | cloudflare)
+        echo "${is_dns_list[3]}"
+        ;;
+    nosex | family)
+        echo "${is_dns_list[4]}"
+        ;;
+    esac
+}
+
 
 
 dns_new_server() {
@@ -75,9 +95,12 @@ dns_set() {
             ;;
         set)
             if [[ $2 ]]; then
-                is_dns_use=${2,,}
+                is_dns_use=$(dns_alias "$2")
+                [[ ! $is_dns_use ]] && is_dns_use=$2
             else
                 ask string is_dns_use "请输入 DNS: "
+                is_tmp_dns_alias=$(dns_alias "$is_dns_use")
+                [[ $is_tmp_dns_alias ]] && is_dns_use=$is_tmp_dns_alias
             fi
             ;;
         none)
@@ -92,6 +115,8 @@ dns_set() {
         ask list is_dns_use null "\n请选择 DNS:\n"
         if [[ $is_dns_use == "set" ]]; then
             ask string is_dns_use "请输入 DNS: "
+            is_tmp_dns_alias=$(dns_alias "$is_dns_use")
+            [[ $is_tmp_dns_alias ]] && is_dns_use=$is_tmp_dns_alias
         fi
     fi
     if [[ $is_dns_use == "none" ]]; then
@@ -101,16 +126,36 @@ dns_set() {
 
 
 
-        is_dns_server_json=$(dns_new_server "$is_dns_use")
-        [[ $? != 0 || ! $is_dns_server_json ]] && err "无法解析 DNS 地址: $is_dns_use"
-        is_tmp_dns_json=$(jq --argjson s "$is_dns_server_json" '.dns.servers=[$s,{type:"local",tag:"local",prefer_go:true}] | .route.default_domain_resolver="local"' $is_config_json)
+        is_dns_servers_json="[]"
+        IFS=',' read -ra is_dns_addrs <<<"$is_dns_use"
+        for is_dns_addr in "${is_dns_addrs[@]}"; do
+            is_dns_addr=${is_dns_addr// /}
+            [[ ! $is_dns_addr ]] && continue
+            is_dns_one_json=$(dns_new_server "$is_dns_addr")
+            [[ $? != 0 || ! $is_dns_one_json ]] && err "无法解析 DNS 地址: $is_dns_addr"
+            is_dns_servers_json=$(jq --argjson s "$is_dns_one_json" '. + [$s]' <<<"$is_dns_servers_json")
+        done
+        is_dns_servers_json=$(jq '. + [{type:"local",tag:"local",prefer_go:true}]' <<<"$is_dns_servers_json")
+        is_tmp_dns_json=$(jq --argjson s "$is_dns_servers_json" '.dns.servers=$s | .route.default_domain_resolver="local"' $is_config_json)
     else
 
-        is_tmp_dns_json=$(jq --arg dns "$is_dns_use" '.dns.servers=[{address:$dns,address_resolver:"local"},{tag:"local",address:"local"}]' $is_config_json)
+        is_dns_servers_json="[]"
+        IFS=',' read -ra is_dns_addrs <<<"$is_dns_use"
+        for is_dns_addr in "${is_dns_addrs[@]}"; do
+            is_dns_addr=${is_dns_addr// /}
+            [[ ! $is_dns_addr ]] && continue
+            is_dns_servers_json=$(jq --arg a "$is_dns_addr" '. + [{address:$a,address_resolver:"local"}]' <<<"$is_dns_servers_json")
+        done
+        is_dns_servers_json=$(jq '. + [{tag:"local",address:"local"}]' <<<"$is_dns_servers_json")
+        is_tmp_dns_json=$(jq --argjson s "$is_dns_servers_json" '.dns.servers=$s' $is_config_json)
     fi
     [[ $? != 0 || ! $is_tmp_dns_json ]] && err "DNS 配置生成失败，原配置未改动"
     cat <<<"$is_tmp_dns_json" >$is_config_json
-    unset is_tmp_dns_json is_dns_server_json
-    manage restart &
-    msg "\n已更新 DNS 为: $(_green $is_dns_use)\n"
+    unset is_tmp_dns_json is_dns_servers_json is_dns_one_json is_dns_addrs is_dns_addr is_tmp_dns_alias
+    manage restart
+    if [[ $(pgrep -f $is_core_bin) ]]; then
+        msg "\n已更新 DNS 为: $(_green $is_dns_use)\n"
+    else
+        warn "DNS 已写入，但 sing-box 未能正常运行，请手动检查."
+    fi
 }

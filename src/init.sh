@@ -67,7 +67,7 @@ is_log_dir=/var/log/$is_core
 is_sh_bin=/usr/local/bin/$is_sh_name
 is_sh_dir=$is_core_dir/sh
 is_sh_repo=$author/AiMi
-is_pkg="wget unzip tar"
+is_pkg="wget tar"
 is_config_json=$is_core_dir/config.json
 is_caddy_bin=/usr/local/bin/caddy
 is_caddy_dir=/etc/caddy
@@ -75,10 +75,9 @@ is_caddy_repo=caddyserver/caddy
 is_caddyfile=$is_caddy_dir/Caddyfile
 is_caddy_conf=$is_caddy_dir/$author
 is_caddy_data=${XDG_DATA_HOME:-${HOME:-/root}/.local/share}/caddy
-is_caddy_service=$(systemctl list-units --full -all | grep caddy.service)
+[[ -f /lib/systemd/system/caddy.service ]] && is_caddy_service=1
 is_http_port=80
 is_https_port=443
-is_core_ver=$($is_core_bin version 2>/dev/null | head -n1 | egrep -o '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1)
 is_tls_cer=$is_core_dir/bin/tls.cer
 is_tls_key=$is_core_dir/bin/tls.key
 if [[ ! -f $is_tls_cer || ! -f $is_tls_key ]] && [[ -x $is_core_bin ]]; then
@@ -90,12 +89,6 @@ if [[ ! -f $is_tls_cer || ! -f $is_tls_key ]] && [[ -x $is_core_bin ]]; then
 
     [[ ! -s $is_tls_key || ! -s $is_tls_cer ]] && rm -f $is_tls_key $is_tls_cer
 fi
-if [[ $(pgrep -f $is_core_bin) ]]; then
-    is_core_status=$(_green running)
-else
-    is_core_status=$(_red_bg stopped)
-    is_core_stop=1
-fi
 if [[ -f $is_caddy_bin && -d $is_caddy_dir && $is_caddy_service ]]; then
     is_caddy=1
     [[ ! $(grep '\-\-adapter caddyfile' /lib/systemd/system/caddy.service) ]] && {
@@ -103,18 +96,34 @@ if [[ -f $is_caddy_bin && -d $is_caddy_dir && $is_caddy_service ]]; then
         install_service caddy
         systemctl restart caddy &
     }
-    is_caddy_ver=$($is_caddy_bin version | head -n1 | cut -d " " -f1)
     is_tmp_http_port=$(egrep '^ {2,}http_port|^http_port' $is_caddyfile | egrep -o '[0-9]+')
     is_tmp_https_port=$(egrep '^ {2,}https_port|^https_port' $is_caddyfile | egrep -o '[0-9]+')
     [[ $is_tmp_http_port ]] && is_http_port=$is_tmp_http_port
     [[ $is_tmp_https_port ]] && is_https_port=$is_tmp_https_port
-    if [[ $(pgrep -f $is_caddy_bin) ]]; then
-        is_caddy_status=$(_green running)
-    else
-        is_caddy_status=$(_red_bg stopped)
-        is_caddy_stop=1
-    fi
 fi
+get_run_info() {
+    [[ ! $is_core_ver ]] && is_core_ver=$($is_core_bin version 2>/dev/null | head -n1 | egrep -o '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1)
+    if [[ $(pgrep -f $is_core_bin) ]]; then
+        is_core_status=$(_green running)
+    else
+        is_core_status=$(_red_bg stopped)
+        is_core_stop=1
+    fi
+    if [[ $is_caddy ]]; then
+        is_caddy_ver=$($is_caddy_bin version | head -n1 | cut -d " " -f1)
+        if [[ $(pgrep -f $is_caddy_bin) ]]; then
+            is_caddy_status=$(_green running)
+        else
+            is_caddy_status=$(_red_bg stopped)
+            is_caddy_stop=1
+        fi
+    fi
+}
+case "${args[0]:-main}" in
+main | s | status | v | ver | version | u | up | update | U | update.sh | i | info | url | debug)
+    get_run_info
+    ;;
+esac
 load core.sh
 [[ ! $args ]] && args=main
 main "${args[@]}"
