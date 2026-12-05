@@ -1,5 +1,17 @@
 # AiMi
 
+```bash
+modprobe tcp_bbr
+sysctl net.ipv4.tcp_available_congestion_control
+```
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/QDwbd/AiMi/main/install.sh)
+```
+```bash
+bash <(wget -qO- -o- https://github.com/QDwbd/AiMi/raw/main/install.sh)
+```
+
 AiMi 是一个 sing-box 一站式管理脚本：在服务器上安装 sing-box 核心，并用一条命令完成节点的添加、修改、删除、查看、中转、证书申请、DNS 设置和升级卸载。装好之后，日常管理基本只用 `AiMi` 一个命令。
 
 - 项目地址：https://github.com/QDwbd/AiMi
