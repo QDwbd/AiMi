@@ -1,4 +1,7 @@
 _open_bbr() {
+	# tcp_bbr 在部分发行版是可加载模块，未加载时可用算法列表里没有 bbr，
+	# 先尝试加载，失败也不退出（编进内核或容器里没有模块时由后面的检查判断）
+	modprobe tcp_bbr &>/dev/null
 	[[ $(sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null) != *bbr* ]] && err "内核不支持 BBR 优化."
 	sed -i '/net.ipv4.tcp_congestion_control/d' /etc/sysctl.conf
 	sed -i '/net.core.default_qdisc/d' /etc/sysctl.conf
