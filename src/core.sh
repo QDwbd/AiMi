@@ -347,6 +347,7 @@ create() {
         }
         cat <<<$is_new_json >$is_json_file
         [[ $? != 0 ]] && err "写入配置失败, 原配置未改动."
+        unset is_conf_dir_empty
         [[ $is_change && $is_config_file && $is_config_file != $is_config_name ]] && is_no_del_msg=1 && del $is_config_file
         if [[ $is_new_install ]]; then
             create config.json
@@ -650,8 +651,9 @@ change() {
     is_change=
 }
 del() {
-    is_dont_get_ip=1
+    [[ $is_conf_dir_empty && $(ls $is_conf_dir | grep '\.json$') ]] && unset is_conf_dir_empty
     [[ $is_conf_dir_empty ]] && return
+    is_dont_get_ip=1
     [[ ! $is_config_file ]] && get info $1
     if [[ $is_config_file ]]; then
         if [[ $is_main_start && ! $is_no_del_msg ]]; then
@@ -763,6 +765,10 @@ find_ss_method() {
     return 1
 }
 add() {
+    # 新建配置：先清掉上一次操作（查看/删除/更改）留下的单节点状态，
+    # 否则新建会沿用旧节点的协议/端口/UUID/密钥（例如选 hy2 却建成 vless）。
+    # 更改流程（is_change=1）要沿用旧值，不清。
+    [[ ! $is_change ]] && unset json_str net is_protocol is_users is_json_add is_tls_json is_path_host_json is_servername is_private_key is_public_key port uuid password ss_password ss_method path host door_addr door_port is_socks_user is_socks_pass is_ver is_psk is_handshake is_reality net_type is_tls_key is_tls_cer is_cert_domain username is_json_str is_add_out is_new_json is_listen_val is_tmp_https_port is_https_port old_host is_use_tls is_install_caddy is_config_name is_config_file
     is_lower=${1,,}
     if [[ $is_lower ]]; then
         case $is_lower in
