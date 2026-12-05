@@ -290,7 +290,7 @@ AiMi logerr    # 只看报错行（ERROR / WARN / FATAL / PANIC）
 `change` 有两种写法，效果一样：
 
 ```bash
-AiMi change Hysteria2-443 passwd 新密码
+AiMi change VLESS-REALITY-443 id 新uuid
 ```
 ```bash
 AiMi passwd Hysteria2-443 新密码
@@ -300,12 +300,12 @@ AiMi passwd Hysteria2-443 新密码
 
 | 子项 | 说明 | 例子 |
 | --- | --- | --- |
-| `full` | 更改多个参数（按原协议重新走一遍添加流程） | `AiMi change Trojan-443 full` |
-| `new` | 更改协议 | `AiMi change Trojan-443 new` |
-| `port` | 更改端口 | `AiMi port Trojan-443 8443` / `AiMi port Trojan-443 auto` |
-| `host` | 更改域名（仅限已有域名的节点） | `AiMi host VLESS-WS-TLS-example.com new.example.com` |
+| `full` | 更改多个参数（按原协议重新走一遍添加流程） | `AiMi change VLESS-REALITY-443 full` |
+| `new` | 更改协议 | `AiMi change Hysteria2-443 new` |
+| `port` | 更改端口 | `AiMi port Hysteria2-443 8443` / `AiMi port Hysteria2-443 auto` |
+| `host` | 更改域名（仅限已有域名的节点） | `AiMi host VLESS-REALITY-example.com new.example.com` |
 | `path` | 更改路径（仅限有路径的节点） | `AiMi path VLESS-WS-TLS-example.com /newpath` |
-| `passwd`（别名 `pass`、`password`） | 更改密码 | `AiMi passwd Trojan-443 新密码` / `AiMi passwd Trojan-443 auto` |
+| `passwd`（别名 `pass`、`password`） | 更改密码 | `AiMi passwd Hysteria2-443 新密码` / `AiMi passwd Hysteria2-443 auto` |
 | `id`（别名 `uuid`） | 更改 UUID | `AiMi id VLESS-REALITY-443 新UUID` / `AiMi id VLESS-REALITY-443 auto` |
 | `method`（别名 `ssm`、`ss-method`、`ss_method`） | 更改加密方式（仅限 Shadowsocks） | `AiMi method Shadowsocks-8388 aes-256-gcm` / `AiMi method Shadowsocks-8388 auto` |
 | `door-addr`（别名 `dda`、`door_addr`） | 更改目标地址（仅限 Direct / 入站转发节点） | `AiMi dda Direct-8080 1.2.3.4` |
