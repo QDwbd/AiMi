@@ -1,4 +1,8 @@
 caddy_config() {
+    if [[ $1 != "new" && $1 != "cert" ]] && [[ ! $host =~ ^[A-Za-z0-9.-]+$ ]]; then
+        err "域名格式不正确: $host"
+        return 1
+    fi
     is_caddy_site_file=$is_caddy_conf/${host}.conf
     case $1 in
     new)

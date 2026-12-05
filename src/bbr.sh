@@ -4,6 +4,7 @@ _open_bbr() {
 	echo "net.ipv4.tcp_congestion_control = bbr" >>/etc/sysctl.conf
 	echo "net.core.default_qdisc = fq" >>/etc/sysctl.conf
 	sysctl -p &>/dev/null
+	[[ $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) != *bbr* ]] && err "启用 BBR 优化失败."
 	echo
 	_green "..已经启用 BBR 优化...."
 	echo

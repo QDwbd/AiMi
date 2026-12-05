@@ -42,7 +42,7 @@ load() {
     . $is_sh_dir/src/$1
 }
 _wget() {
-    wget --no-check-certificate "$@"
+    wget "$@"
 }
 cmd=$(type -P apt-get || type -P yum)
 case $(arch) in
@@ -104,8 +104,8 @@ if [[ -f $is_caddy_bin && -d $is_caddy_dir && $is_caddy_service ]]; then
         systemctl restart caddy &
     }
     is_caddy_ver=$($is_caddy_bin version | head -n1 | cut -d " " -f1)
-    is_tmp_http_port=$(egrep '^ {2,}http_port|^http_port' $is_caddyfile | egrep -o [0-9]+)
-    is_tmp_https_port=$(egrep '^ {2,}https_port|^https_port' $is_caddyfile | egrep -o [0-9]+)
+    is_tmp_http_port=$(egrep '^ {2,}http_port|^http_port' $is_caddyfile | egrep -o '[0-9]+')
+    is_tmp_https_port=$(egrep '^ {2,}https_port|^https_port' $is_caddyfile | egrep -o '[0-9]+')
     [[ $is_tmp_http_port ]] && is_http_port=$is_tmp_http_port
     [[ $is_tmp_https_port ]] && is_https_port=$is_tmp_https_port
     if [[ $(pgrep -f $is_caddy_bin) ]]; then
@@ -117,4 +117,4 @@ if [[ -f $is_caddy_bin && -d $is_caddy_dir && $is_caddy_service ]]; then
 fi
 load core.sh
 [[ ! $args ]] && args=main
-main $args
+main "${args[@]}"

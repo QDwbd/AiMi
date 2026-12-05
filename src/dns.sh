@@ -28,6 +28,8 @@ dns_new_server() {
     if [[ $is_dns_hostpart =~ ^\[(.*)\]:([0-9]+)$ ]]; then
         is_dns_server=${BASH_REMATCH[1]}
         is_dns_port=${BASH_REMATCH[2]}
+    elif [[ $is_dns_hostpart =~ ^\[(.*)\]$ ]]; then
+        is_dns_server=${BASH_REMATCH[1]}
     elif [[ $is_dns_hostpart =~ ^([^:]+):([0-9]+)$ ]]; then
         is_dns_server=${BASH_REMATCH[1]}
         is_dns_port=${BASH_REMATCH[2]}
@@ -106,6 +108,7 @@ dns_set() {
 
         is_tmp_dns_json=$(jq --arg dns "$is_dns_use" '.dns.servers=[{address:$dns,address_resolver:"local"},{tag:"local",address:"local"}]' $is_config_json)
     fi
+    [[ $? != 0 || ! $is_tmp_dns_json ]] && err "DNS 配置生成失败，原配置未改动"
     cat <<<"$is_tmp_dns_json" >$is_config_json
     unset is_tmp_dns_json is_dns_server_json
     manage restart &

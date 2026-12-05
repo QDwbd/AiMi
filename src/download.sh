@@ -36,7 +36,7 @@ download() {
         tmpfile=$tmpdir/$is_core.tar.gz
         link="https://github.com/${is_core_repo}/releases/download/${latest_ver}/${is_core}-${latest_ver:1}-linux-${is_arch}.tar.gz"
         download_file
-        tar zxf "$tmpfile" --strip-components 1 -C "$is_core_dir/bin"
+        tar zxf "$tmpfile" --strip-components 1 -C "$is_core_dir/bin" || { rm -rf "$tmpdir"; err "解压 ${name} 失败."; }
         chmod +x "$is_core_bin"
         ;;
     sh)
@@ -44,7 +44,7 @@ download() {
         tmpfile=$tmpdir/sh.tar.gz
         link="https://github.com/${is_sh_repo}/releases/download/${latest_ver}/code.tar.gz"
         download_file
-        tar zxf "$tmpfile" -C "$is_sh_dir"
+        tar zxf "$tmpfile" -C "$is_sh_dir" || { rm -rf "$tmpdir"; err "解压 ${name} 失败."; }
         chmod +x "$is_sh_bin" "${is_sh_bin/$is_sh_name/AiMi}"
         ;;
     caddy)
@@ -52,7 +52,7 @@ download() {
         tmpfile=$tmpdir/caddy.tar.gz
         link="https://github.com/${is_caddy_repo}/releases/download/${latest_ver}/caddy_${latest_ver:1}_linux_${is_arch}.tar.gz"
         download_file
-        tar zxf "$tmpfile" -C "$tmpdir"
+        tar zxf "$tmpfile" -C "$tmpdir" || { rm -rf "$tmpdir"; err "解压 ${name} 失败."; }
         cp -f "$tmpdir/caddy" "$is_caddy_bin"
         chmod +x "$is_caddy_bin"
         ;;

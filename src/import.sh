@@ -7,7 +7,8 @@ in_conf() {
     [[ $? != 0 ]] && warn "无法读取此文件: $1" && return
     is_up_var_set=(null is_protocol port uuid trojan_password ss_method ss_password door_port door_addr is_socks_user is_socks_pass net is_reality net_type ws_path ws_host h2_path h2_host is_servername is_public_key is_private_key)
     i=0
-    for v in $(sed 's/""/null/g;s/"//g' <<<"$is_conf_args"); do
+    mapfile -t is_conf_values < <(sed 's/""/null/g;s/"//g' <<<"$is_conf_args")
+    for v in "${is_conf_values[@]}"; do
         ((i++))
         export ${is_up_var_set[$i]}="${v}"
     done
@@ -17,12 +18,13 @@ in_conf() {
     path="${ws_path}${h2_path}"
     host="${ws_host}${h2_host}"
     [[ ! $uuid ]] && uuid=$trojan_password
+    is_add_ok=
     if [[ $host ]]; then
         if [[ $is_caddy && -f $is_caddy_conf/$host.conf ]]; then
             tmp_tlsport=$(egrep -o "$host:[1-9][0-9]?+" $is_caddy_conf/$host.conf | sed s/.*://)
         fi
         [[ $tmp_tlsport ]] && https_port=$tmp_tlsport
-        add $is_protocol-$net-tls
+        add $is_protocol-$net-tls && is_add_ok=1
     else
         case $is_protocol in
         vmess | vless)
@@ -31,14 +33,14 @@ in_conf() {
                 is_tips_msg="新配置文件名: (VMess-HTTP-$port.json)"
             }
             [[ $is_reality == "reality" ]] && net=reality
-            add $net
+            add $net && is_add_ok=1
             ;;
         dokodemo-door)
-            add door
+            add door && is_add_ok=1
             is_tips_msg="新配置文件名: (Direct-$port.json)"
             ;;
         *socks*)
-            add $is_protocol
+            add $is_protocol && is_add_ok=1
             ;;
         *)
             is_not_in_conf=1
@@ -46,16 +48,20 @@ in_conf() {
             ;;
         esac
     fi
-    [[ ! $is_not_in_conf ]] && msg "导入: $1 $is_tips_msg" && rm $1
+    if [[ $is_add_ok ]]; then
+        msg "导入: $1 $is_tips_msg" && rm $1
+    elif [[ ! $is_not_in_conf ]]; then
+        warn "导入失败，已保留源文件: $1"
+    fi
 }
 is_change=1
 is_dont_auto_exit=1
 is_dont_test_host=1
 if [[ -f $is_xray_sh && -d $is_xray_conf ]]; then
-    is_list=($(ls $is_xray_conf | grep .json | egrep -iv 'kcp|grpc|dynamic|quic' | sed "s#^#$is_xray_conf/#"))
+    is_list=($(ls $is_xray_conf | grep '\.json$' | egrep -iv 'kcp|grpc|dynamic|quic' | sed "s#^#$is_xray_conf/#"))
 fi
 if [[ -f $is_v2ray_sh && -d $is_v2ray_conf ]]; then
-    is_list+=($(ls $is_v2ray_conf | grep .json | egrep -iv 'kcp|grpc|dynamic|quic' | sed "s#^#$is_v2ray_conf/#"))
+    is_list+=($(ls $is_v2ray_conf | grep '\.json$' | egrep -iv 'kcp|grpc|dynamic|quic' | sed "s#^#$is_v2ray_conf/#"))
 fi
 [[ ${is_list[@]} =~ "xray" ]] && is_xray_in=1
 [[ ${is_list[@]} =~ "v2ray" ]] && is_v2ray_in=1
@@ -64,9 +70,8 @@ fi
 if [[ ${is_list[@]} ]]; then
     msg "开始导入配置..."
     for i in ${is_list[@]}; do
-        in_conf $i &
+        in_conf $i
     done
-    wait
     is_dont_auto_exit=
     manage restart &
     [[ $is_xray_in ]] && xray restart &

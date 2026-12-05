@@ -206,7 +206,7 @@ is_test() {
         echo $2 | egrep -i '^\/\w(\w|\-|\/)?+\w$'
         ;;
     uuid)
-        echo $2 | egrep -i '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+        echo $2 | egrep -i '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
         ;;
     esac
 }
@@ -600,7 +600,7 @@ change() {
                 is_key_err=1
                 is_key_err_msg="Private key 无法通过测试."
             fi
-            sed -i s#$is_new_private_key #$is_new_public_key# $is_tmp_json
+            sed -i s#$is_public_key#$is_new_public_key# $is_tmp_json
             $is_core_bin check -c $is_tmp_json &>/dev/null
             if [[ $? != 0 ]]; then
                 is_key_err=1
@@ -673,7 +673,7 @@ del() {
             }
         }
     fi
-    if [[ ! $(ls $is_conf_dir | grep .json) && ! $is_change ]]; then
+    if [[ ! $(ls $is_conf_dir | grep '\.json$') && ! $is_change ]]; then
         warn "当前配置目录为空! 因为你刚刚删除了最后一个配置文件."
         is_conf_dir_empty=1
     fi
@@ -801,7 +801,7 @@ add() {
             ;;
         *)
             for v in ${protocol_list[@]}; do
-                [[ $(egrep -i "^$is_lower$" <<<$v) ]] && is_new_protocol=$v && break
+                [[ "${v,,}" == "$is_lower" ]] && is_new_protocol=$v && break
             done
             [[ ! $is_new_protocol ]] && err "无法识别 ($1), 请使用: $is_sh_name add [protocol] [args... | auto]"
             ;;
@@ -947,7 +947,7 @@ add() {
             is_tmp_use_name=加密方式
             is_tmp_list=${ss_method_list[@]}
             for v in ${is_tmp_list[@]}; do
-                [[ $(egrep -i "^${is_use_method}$" <<<$v) ]] && is_tmp_use_type=$v && break
+                [[ "${v,,}" == "${is_use_method,,}" ]] && is_tmp_use_type=$v && break
             done
             [[ ! ${is_tmp_use_type} ]] && {
                 warn "(${is_use_method}) 不是一个可用的${is_tmp_use_name}."
@@ -1084,7 +1084,7 @@ add_relay() {
     is_dont_show_info=
     unset relay_net relay_protocol relay_password relay_method relay_port relay_server relay_server_port relay_server_password
     if [[ $1 ]]; then
-        is_relay_file=$(ls $is_conf_dir 2>/dev/null | egrep -i "$1" | grep .json | head -n1)
+        is_relay_file=$(ls $is_conf_dir 2>/dev/null | grep -F -i "$1" | grep .json | head -n1)
         if [[ $is_relay_file ]]; then
             get info $is_relay_file
             relay_net=$net
@@ -1135,7 +1135,7 @@ add_relay() {
         ask string relay_method "请选择中转加密方式 (直接回车使用: $relay_method):"
         is_tmp_use_type=
         for v in ${ss_method_list[@]}; do
-            [[ $(egrep -i "^${relay_method}$" <<<$v) ]] && is_tmp_use_type=$v && break
+            [[ "${v,,}" == "${relay_method,,}" ]] && is_tmp_use_type=$v && break
         done
         [[ ! $is_tmp_use_type ]] && err "($relay_method) 不是可用的加密方式."
         relay_method=$is_tmp_use_type
@@ -1169,7 +1169,13 @@ add_relay() {
         relay_password=$tmp_uuid
         msg "已自动生成 TUIC UUID: $relay_password"
     fi
-    [[ ! $relay_server ]] && ask string relay_server "请输入落地服务器地址 (IP/域名):"
+    [[ ! $relay_server ]] && {
+        while :; do
+            ask string relay_server "请输入落地服务器地址 (IP/域名):"
+            [[ $(is_test domain "$relay_server") || $relay_server =~ : ]] && break
+            msg "输入错误, 请输入正确的 IP 或域名"
+        done
+    }
     [[ ! $relay_server_port ]] && {
         while :; do
             echo -ne "请输入落地服务器端口:"
@@ -1187,33 +1193,40 @@ add_relay() {
             ask string relay_server_password "请设置落地密码/UUID (直接回车使用: $relay_password):"
         fi
     fi
+    # 中继密码/地址先经 jq --arg 转义成 JSON 字符串，再拼进配置，避免含 " 搞坏 JSON
+    relay_password_j=$(jq -n --arg v "$relay_password" '$v')
+    relay_server_j=$(jq -n --arg v "$relay_server" '$v')
+    relay_server_password_j=$(jq -n --arg v "$relay_server_password" '$v')
+    relay_method_j=$(jq -n --arg v "$relay_method" '$v')
     case $relay_net in
     hysteria2)
-        is_relay_inbound="type:\"hysteria2\",listen:\"$is_listen_addr\",listen_port:$relay_port,users:[{password:\"$relay_password\"}],tls:{enabled:true,alpn:[\"h3\"],key_path:\"$is_tls_key\",certificate_path:\"$is_tls_cer\"}"
-        is_relay_outbound="type:\"hysteria2\",server:\"$relay_server\",server_port:$relay_server_port,password:\"$relay_server_password\",tls:{enabled:true,alpn:[\"h3\"],insecure:true}"
+        is_relay_inbound="type:\"hysteria2\",listen:\"$is_listen_addr\",listen_port:$relay_port,users:[{password:$relay_password_j}],tls:{enabled:true,alpn:[\"h3\"],key_path:\"$is_tls_key\",certificate_path:\"$is_tls_cer\"}"
+        is_relay_outbound="type:\"hysteria2\",server:$relay_server_j,server_port:$relay_server_port,password:$relay_server_password_j,tls:{enabled:true,alpn:[\"h3\"],insecure:true}"
         ;;
     trojan)
-        is_relay_inbound="type:\"trojan\",listen:\"$is_listen_addr\",listen_port:$relay_port,users:[{password:\"$relay_password\"}],tls:{enabled:true,key_path:\"$is_tls_key\",certificate_path:\"$is_tls_cer\"}"
-        is_relay_outbound="type:\"trojan\",server:\"$relay_server\",server_port:$relay_server_port,password:\"$relay_server_password\",tls:{enabled:true,insecure:true}"
+        is_relay_inbound="type:\"trojan\",listen:\"$is_listen_addr\",listen_port:$relay_port,users:[{password:$relay_password_j}],tls:{enabled:true,key_path:\"$is_tls_key\",certificate_path:\"$is_tls_cer\"}"
+        is_relay_outbound="type:\"trojan\",server:$relay_server_j,server_port:$relay_server_port,password:$relay_server_password_j,tls:{enabled:true,insecure:true}"
         ;;
     tuic)
-        is_relay_inbound="type:\"tuic\",listen:\"$is_listen_addr\",listen_port:$relay_port,users:[{uuid:\"$relay_password\",password:\"$relay_password\"}],congestion_control:\"bbr\",tls:{enabled:true,alpn:[\"h3\"],key_path:\"$is_tls_key\",certificate_path:\"$is_tls_cer\"}"
-        is_relay_outbound="type:\"tuic\",server:\"$relay_server\",server_port:$relay_server_port,uuid:\"$relay_password\",password:\"$relay_server_password\",congestion_control:\"bbr\",tls:{enabled:true,alpn:[\"h3\"],insecure:true}"
+        is_relay_inbound="type:\"tuic\",listen:\"$is_listen_addr\",listen_port:$relay_port,users:[{uuid:$relay_password_j,password:$relay_password_j}],congestion_control:\"bbr\",tls:{enabled:true,alpn:[\"h3\"],key_path:\"$is_tls_key\",certificate_path:\"$is_tls_cer\"}"
+        is_relay_outbound="type:\"tuic\",server:$relay_server_j,server_port:$relay_server_port,uuid:$relay_password_j,password:$relay_server_password_j,congestion_control:\"bbr\",tls:{enabled:true,alpn:[\"h3\"],insecure:true}"
         ;;
     ss | shadowsocks)
-        is_relay_inbound="type:\"shadowsocks\",listen:\"$is_listen_addr\",listen_port:$relay_port,method:\"$relay_method\",password:\"$relay_password\""
-        is_relay_outbound="type:\"shadowsocks\",server:\"$relay_server\",server_port:$relay_server_port,method:\"$relay_method\",password:\"$relay_server_password\""
+        is_relay_inbound="type:\"shadowsocks\",listen:\"$is_listen_addr\",listen_port:$relay_port,method:$relay_method_j,password:$relay_password_j"
+        is_relay_outbound="type:\"shadowsocks\",server:$relay_server_j,server_port:$relay_server_port,method:$relay_method_j,password:$relay_server_password_j"
         ;;
     esac
     is_relay_out_tag=relay-$relay_port
     if [[ $is_config_file ]]; then
         is_relay_out_obj=$(jq -c "{tag:\"$is_relay_out_tag\",$is_relay_outbound}" <<<{})
         is_new_json=$(jq --argjson ob "$is_relay_out_obj" --arg tag "$is_relay_out_tag" --arg inb "$is_config_file" '.outbounds=[.outbounds[]? | select(.tag != $tag)] + [$ob] | .route={final:"direct",rules:[.route.rules[]? | select(.outbound != $tag)] + [{inbound:[$inb],action:"route",outbound:$tag}]}' $is_conf_dir/$is_config_file)
+        [[ $? != 0 || ! $is_new_json ]] && err "生成中继配置失败, 原配置未改动."
         cat <<<$is_new_json >$is_conf_dir/$is_config_file
         is_relay_on_node=1
     else
         is_config_name=$relay_protocol-Relay-$relay_port.json
         is_new_json=$(jq "{inbounds:[{tag:\"$is_config_name\",$is_relay_inbound}],outbounds:[{tag:\"$is_relay_out_tag\",$is_relay_outbound}],route:{final:\"direct\",rules:[{inbound:[\"$is_config_name\"],action:\"route\",outbound:\"$is_relay_out_tag\"}]}}" <<<{})
+        [[ $? != 0 || ! $is_new_json ]] && err "生成中继配置失败."
         cat <<<$is_new_json >$is_conf_dir/$is_config_name
     fi
     manage restart &
@@ -1264,8 +1277,11 @@ get() {
         ;;
     file)
         is_file_str=$2
-        [[ ! $is_file_str ]] && is_file_str='.json$'
-        readarray -t is_all_json <<<"$(ls $is_conf_dir | egrep -i "$is_file_str" | sed '/dynamic-port-.*-link/d' | head -200)"
+        if [[ ! $is_file_str ]]; then
+            readarray -d '' -t is_all_json < <(find "$is_conf_dir" -maxdepth 1 -type f -name '*.json' ! -name '*dynamic-port-*-link*' -printf '%f\0' | head -z -n 200)
+        else
+            readarray -d '' -t is_all_json < <(find "$is_conf_dir" -maxdepth 1 -type f -printf '%f\0' | grep -z -F -i "$is_file_str" | grep -z -v 'dynamic-port-.*-link' | head -z -n 200)
+        fi
         [[ ! $is_all_json ]] && err "无法找到相关的配置文件: $2"
         [[ ${#is_all_json[@]} -eq 1 ]] && is_config_file=$is_all_json && is_auto_get_config=1
         [[ ! $is_config_file ]] && {
@@ -1282,7 +1298,8 @@ get() {
             is_up_var_set=(null is_protocol port uuid password username ss_method ss_password door_port door_addr net_type path host is_servername is_private_key is_tls_key_json is_tls_cer_json is_ver is_psk is_handshake is_handshake_port is_public_key)
             [[ $is_debug ]] && msg "\n------------- debug: $is_config_file -------------"
             i=0
-            for v in $(sed 's/""/null/g;s/"//g' <<<"$is_json_data"); do
+            readarray -t is_json_lines <<<"$(sed 's/""/null/g;s/"//g' <<<"$is_json_data")"
+            for v in "${is_json_lines[@]}"; do
                 ((i++))
                 [[ $is_debug ]] && msg "$i-${is_up_var_set[$i]}: $v"
                 export ${is_up_var_set[$i]}="${v}"
@@ -1412,7 +1429,7 @@ get() {
                 is_stls_handshake_port=443
             else
                 is_stls_handshake_port=${is_handshake##*:}
-                [[ ! $(grep -E '^[0-9]+$' <<<"$is_stls_handshake_port") || $is_stls_handshake_port -gt 65535 ]] && {
+                [[ ! $(grep -E '^[0-9]+$' <<<"$is_stls_handshake_port") || $is_stls_handshake_port -lt 1 || $is_stls_handshake_port -gt 65535 ]] && {
                     err "($is_handshake) 不是一个有效的握手地址, 例如: www.bing.com 或 www.bing.com:443"
                 }
             fi
@@ -1487,12 +1504,12 @@ get() {
         [[ $is_no_auto_tls || $is_gen || $is_dont_test_host ]] && return
         get_ip
         get ping
-        if [[ ! $(grep $ip <<<$is_host_dns) ]]; then
+        if [[ ! $(grep -F "$ip" <<<$is_host_dns) ]]; then
             msg "\n请将 ($(_red_bg $host)) 解析到 ($(_red_bg $ip))"
             msg "\n如果使用 Cloudflare, 在 DNS 那; 关闭 (Proxy status / 代理状态), 即是 (DNS only / 仅限 DNS)"
             ask string y "我已经确定解析 [y]:"
             get ping
-            if [[ ! $(grep $ip <<<$is_host_dns) ]]; then
+            if [[ ! $(grep -F "$ip" <<<$is_host_dns) ]]; then
                 _cyan "\n测试结果: $is_host_dns"
                 err "域名 ($host) 没有解析到 ($ip)"
             fi
@@ -1504,7 +1521,7 @@ get() {
     ping)
         is_dns_type="a"
         [[ $(grep ":" <<<$ip) ]] && is_dns_type="aaaa"
-        is_host_dns=$(_wget -qO- --header="accept: application/dns-json" "https://one.one.one.one/dns-query?name=$host&type=$is_dns_type")
+        is_host_dns=$(_wget -qO- --header="accept: application/dns-json" "https://one.one.one.one/dns-query?name=$(jq -Rn --arg v "$host" '$v|@uri')&type=$is_dns_type")
         ;;
     log | logerr)
         msg "\n 提醒: 按 $(_green Ctrl + C) 退出\n"
@@ -1526,6 +1543,7 @@ get() {
         ;;
     reinstall)
         is_install_sh=$(cat $is_sh_dir/install.sh)
+        [[ $? != 0 || ! $is_install_sh ]] && err "无法读取 install.sh, 取消重装."
         uninstall
         bash <<<$is_install_sh
         ;;
@@ -1827,7 +1845,7 @@ info() {
         else
             is_info_str=("$is_protocol" "$is_addr" "$port" "$uuid" "$is_net_type" reality "$is_servername" chrome "$is_public_key")
         fi
-        is_url="$is_protocol://$uuid@$(url_addr "$ip"):$port?encryption=none&security=reality&flow=$is_flow&type=$is_net_type&sni=$is_servername&pbk=$is_public_key&fp=chrome#AiMi-$net-$is_addr"
+        is_url="$is_protocol://$uuid@$(url_addr "$is_addr"):$port?encryption=none&security=reality&flow=$is_flow&type=$is_net_type&sni=$is_servername&pbk=$is_public_key&fp=chrome#AiMi-$net-$is_addr"
         ;;
     direct)
         is_can_change=(0 1 7 8)
@@ -2114,7 +2132,8 @@ main() {
         fix-all)
             is_dont_auto_exit=1
             msg
-            for v in $(ls $is_conf_dir | grep .json$ | sed '/dynamic-port-.*-link/d'); do
+            readarray -d '' -t is_fix_list < <(find "$is_conf_dir" -maxdepth 1 -type f -name '*.json' ! -name '*dynamic-port-*-link*' -printf '%f\0')
+            for v in "${is_fix_list[@]}"; do
                 msg "fix: $v"
                 change $v full
             done

@@ -64,9 +64,10 @@ tmp_var_lists=(
     is_jq_ok
     is_pkg_ok
 )
-tmpdir=$(mktemp -u)
+tmpdir=$(mktemp -d)
 [[ ! $tmpdir ]] && {
     tmpdir=/tmp/tmp-$RANDOM
+    mkdir -p "$tmpdir" || err "创建临时目录失败."
 }
 for i in ${tmp_var_lists[*]}; do
     export $i=$tmpdir/$i
@@ -76,7 +77,7 @@ load() {
 }
 _wget() {
     [[ $proxy ]] && export https_proxy=$proxy
-    wget --no-check-certificate $*
+    wget $*
 }
 msg() {
     case $1 in
@@ -318,12 +319,20 @@ main() {
         cp -rf $PWD/* $is_sh_dir
     else
         tar zxf $is_sh_ok -C $is_sh_dir
+        [[ $? != 0 ]] && {
+            msg err "解压 ${is_sh_name} 脚本失败."
+            exit_and_del_tmpdir
+        }
     fi
     mkdir -p $is_core_dir/bin
     if [[ $is_core_file ]]; then
         cp -rf $tmpdir/testzip/* $is_core_dir/bin
     else
         tar zxf $is_core_ok --strip-components 1 -C $is_core_dir/bin
+        [[ $? != 0 ]] && {
+            msg err "解压 ${is_core_name} 失败."
+            exit_and_del_tmpdir
+        }
     fi
     echo "alias AiMi=$is_sh_bin" >>/root/.bashrc
     echo "alias $is_sh_name=$is_sh_bin" >>/root/.bashrc
@@ -335,7 +344,10 @@ main() {
     msg ok "生成配置文件..."
     load systemd.sh
     is_new_install=1
-    install_service $is_core &>/dev/null
+    install_service $is_core &>/dev/null || {
+        msg err "安装 ${is_core_name} 服务失败."
+        exit_and_del_tmpdir
+    }
     mkdir -p $is_conf_dir
     load core.sh
     add reality
