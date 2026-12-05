@@ -75,6 +75,22 @@ dns_new_server() {
          + (if $port == "" then {} else {server_port:($port | tonumber)} end)
          + (if ($type == "https" or $type == "h3") then {path:$path} else {} end)'
 }
+# 校验 DNS 地址：IP（v4/v6）或域名，前面可带 scheme、后面可带端口/路径
+is_dns_addr_valid() {
+    local addr=$1 hostpart host
+    hostpart=${addr#*://}
+    hostpart=${hostpart%%/*}
+    host=$hostpart
+    if [[ $host =~ ^\[(.*)\](:[0-9]+)?$ ]]; then
+        host=${BASH_REMATCH[1]}
+    elif [[ $host =~ ^([^:]+):([0-9]+)$ ]]; then
+        host=${BASH_REMATCH[1]}
+    fi
+    [[ $host =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && return 0
+    [[ $host =~ ^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$ ]] && return 0
+    [[ $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && return 0
+    return 1
+}
 dns_set() {
     if [[ $1 ]]; then
         case ${1,,} in
@@ -131,6 +147,7 @@ dns_set() {
         for is_dns_addr in "${is_dns_addrs[@]}"; do
             is_dns_addr=${is_dns_addr// /}
             [[ ! $is_dns_addr ]] && continue
+            is_dns_addr_valid "$is_dns_addr" || err "DNS 地址无效: $is_dns_addr"
             is_dns_one_json=$(dns_new_server "$is_dns_addr")
             [[ $? != 0 || ! $is_dns_one_json ]] && err "无法解析 DNS 地址: $is_dns_addr"
             is_dns_servers_json=$(jq --argjson s "$is_dns_one_json" '. + [$s]' <<<"$is_dns_servers_json")
@@ -144,6 +161,7 @@ dns_set() {
         for is_dns_addr in "${is_dns_addrs[@]}"; do
             is_dns_addr=${is_dns_addr// /}
             [[ ! $is_dns_addr ]] && continue
+            is_dns_addr_valid "$is_dns_addr" || err "DNS 地址无效: $is_dns_addr"
             is_dns_servers_json=$(jq --arg a "$is_dns_addr" '. + [{address:$a,address_resolver:"local"}]' <<<"$is_dns_servers_json")
         done
         is_dns_servers_json=$(jq '. + [{tag:"local",address:"local"}]' <<<"$is_dns_servers_json")

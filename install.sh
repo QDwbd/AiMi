@@ -258,16 +258,7 @@ pass_args() {
 exit_and_del_tmpdir() {
     rm -rf $tmpdir
     [[ ! $1 ]] && {
-        msg warn "回滚本次安装已创建的内容..."
-        systemctl disable $is_core --now &>/dev/null
-        [[ $is_core_dir ]] && rm -rf $is_core_dir
-        [[ $is_log_dir ]] && rm -rf $is_log_dir
-        rm -f $is_sh_bin ${is_sh_bin/$is_sh_name/万物} /lib/systemd/system/$is_core.service
-        [[ $jq_not_found ]] && rm -f /usr/bin/jq
-        sed -i '/^alias AiMi=\/usr\/local\/bin\/AiMi$/d;/^alias 万物=\/usr\/local\/bin\/AiMi$/d' /root/.bashrc 2>/dev/null
-        systemctl daemon-reload &>/dev/null
-        msg err "哦豁.."
-        msg err "安装过程出现错误..."
+        msg err "安装失败."
         echo -e "反馈问题) https://github.com/${is_sh_repo}/issues"
         echo
         exit 1
@@ -325,7 +316,7 @@ main() {
             exit_and_del_tmpdir
         }
     fi
-    [[ ! $ip ]] && msg warn "获取服务器 IP 失败, 继续安装."
+    [[ ! $ip ]] && err "获取服务器 IP 失败，安装失败."
     mkdir -p $is_sh_dir
     if [[ $local_install ]]; then
         cp -rf $PWD/* $is_sh_dir
@@ -363,6 +354,16 @@ main() {
     mkdir -p $is_conf_dir
     load core.sh
     add reality
+    # 验证 sing-box 真跑起来了（add reality 后台重启，需等一会再查）
+    is_install_ok=
+    for i in 1 2 3 4 5; do
+        sleep 2
+        systemctl is-active --quiet $is_core && { is_install_ok=1; break; }
+    done
+    [[ ! $is_install_ok ]] && {
+        msg err "安装失败：$is_core_name 未能启动，请检查配置与日志."
+        exit 1
+    }
     exit_and_del_tmpdir ok
 }
 main $@

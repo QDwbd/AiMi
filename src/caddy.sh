@@ -75,9 +75,16 @@ ${is_cert_domain}:${is_https_port} {
         [[ $1 == "proxy" ]] && is_caddy_validate_file=${is_caddy_site_file}.add
         is_caddy_validate_out=$($is_caddy_bin validate --config $is_caddyfile --adapter caddyfile 2>&1)
         if [[ $? != 0 ]]; then
-            rm -f "$is_caddy_validate_file"
-            [[ $is_caddy_validate_out ]] && msg "$is_caddy_validate_out"
-            err "Caddy 配置校验失败，已删除 $is_caddy_validate_file"
+            if [[ $1 == "proxy" ]]; then
+                # .add 文件被站点配置 import，不能直接删（会留悬空引用），改写成占位注释
+                echo "#" > "$is_caddy_validate_file"
+                [[ $is_caddy_validate_out ]] && msg "$is_caddy_validate_out"
+                err "Caddy 配置校验失败，伪装配置已重置为空: $is_caddy_validate_file"
+            else
+                rm -f "$is_caddy_validate_file"
+                [[ $is_caddy_validate_out ]] && msg "$is_caddy_validate_out"
+                err "Caddy 配置校验失败，已删除 $is_caddy_validate_file"
+            fi
             return 1
         fi
     fi

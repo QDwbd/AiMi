@@ -1,6 +1,6 @@
 # AiMi
 
-AiMi 是一个 sing-box 一站式管理脚本：在服务器上安装 sing-box 核心，并用一条命令完成节点的添加、修改、删除、查看、中转、证书申请、DNS 设置、备份恢复和升级卸载。装好之后，日常管理基本只用 `AiMi` 一个命令。
+AiMi 是一个 sing-box 一站式管理脚本：在服务器上安装 sing-box 核心，并用一条命令完成节点的添加、修改、删除、查看、中转、证书申请、DNS 设置和升级卸载。装好之后，日常管理基本只用 `AiMi` 一个命令。
 
 - 项目地址：https://github.com/QDwbd/AiMi
 - 反馈问题：https://github.com/QDwbd/AiMi/issues
@@ -37,7 +37,7 @@ AiMi 围绕 sing-box 核心提供完整的节点管理能力，支持 25 种协�
 | ShadowTLS | ShadowTLS 协议（版本 1/2/3，需内层协议） |
 | Naive | Naive 协议（必须用受信任证书） |
 
-除此之外还支持：中转节点、TLS 节点自动配 Caddy 反代并申请受信任证书、DNS 设置、从 xray / v2ray 脚本导入旧配置、配置备份与恢复、核心 / 脚本 / Caddy 更新、日志查看、BBR 优化。
+除此之外还支持：中转节点、TLS 节点自动配 Caddy 反代并申请受信任证书、DNS 设置、从 xray / v2ray 脚本导入旧配置、核心 / 脚本 / Caddy 更新、日志查看、BBR 优化。
 
 ## 2. 安装
 
@@ -65,7 +65,7 @@ cd AiMi
 bash install.sh
 ```
 
-安装脚本会并行下载 sing-box（默认最新版）、AiMi 脚本和 jq（本机没有时才下载），安装 wget / tar 依赖，打开系统 NTP 时间同步，写入 systemd 服务，最后自动添加一个 VLESS-REALITY 节点。安装失败时会自动回滚本次安装已创建的内容（服务、目录、软链、.bashrc 里的 alias），可以干净地重新安装。
+安装脚本会并行下载 sing-box（默认最新版）、AiMi 脚本和 jq（本机没有时才下载），安装 wget / tar 依赖，打开系统 NTP 时间同步，写入 systemd 服务，最后自动添加一个 VLESS-REALITY 节点。安装失败时直接报安装失败，不再回滚。
 
 > 如果已经装过，再次执行安装脚本会提示已安装。如需重装请用 `AiMi reinstall`。
 
@@ -253,7 +253,7 @@ AiMi relay Trojan-443       # 给已有的 Trojan-443 节点加上中转（指�
 AiMi del Trojan-443
 ```
 
-> 注意：删除没有二次确认，按回车就删，且删前不会自动备份。删错了只能用之前 `AiMi backup` 的备份恢复（见 4.5 和 7.2）。删节点前建议先 `AiMi backup`。
+> 注意：删除没有二次确认，按回车就删，删除后无法恢复。删节点前请确认。
 
 **`i, info [name]` —— 查看配置**
 
@@ -350,7 +350,7 @@ AiMi ddel Trojan-443 VLESS-REALITY-8443
 AiMi dd Trojan-443 VLESS-REALITY-8443
 ```
 
-和 `del` 一样没有二次确认，批量删之前建议先 `AiMi backup`。
+和 `del` 一样没有二次确认，删除后无法恢复。
 
 **`fix [name]` —— 修复一个配置**
 
@@ -366,7 +366,7 @@ AiMi fix Trojan-443
 AiMi fix-all
 ```
 
-执行前先自动备份一次配置，然后把全部节点逐个全量重建，结束只重启一次服务。
+把全部节点逐个全量重建，结束只重启一次服务。
 
 **`fix-caddyfile` —— 重建 Caddyfile**
 
@@ -414,7 +414,7 @@ AiMi update sh               # 更新 AiMi 脚本
 AiMi update caddy            # 更新 Caddy
 ```
 
-已经是最新版会提示无需更新。更新核心或 Caddy 后会自动重启对应服务。更新前建议先 `AiMi backup`。
+已经是最新版会提示无需更新。更新核心或 Caddy 后会自动重启对应服务。
 
 **`U, update.sh` —— 更新脚本**
 
@@ -460,25 +460,6 @@ AiMi reinstall
 ```
 
 读取安装脚本重新安装（要求安装脚本还在脚本目录里）。重装后会退出当前命令。
-
-**`backup, bak` —— 备份配置**
-
-```bash
-AiMi backup
-AiMi bak
-```
-
-把节点配置目录和主配置文件打包成 `/etc/sing-box/sh/backup/backup-YYYYMMDD-HHMMSS.tar.gz`（例如 `backup-20261205-193000.tar.gz`），并打印备份路径。
-
-**`restore, rst` —— 恢复配置**
-
-```bash
-AiMi restore                                  # 恢复最新的备份
-AiMi rst                                      # 同上
-AiMi restore backup-20261205-193000.tar.gz    # 恢复指定备份（只给文件名即可）
-```
-
-恢复前会先自动备份一次当前配置，再解压恢复，然后重启 sing-box。
 
 ### 4.6 测试
 
@@ -527,7 +508,6 @@ AiMi restore backup-20261205-193000.tar.gz    # 恢复指定备份（只给文�
 | AiMi 脚本 | `/etc/sing-box/sh/`（`AiMi.sh` 与 `src/`） |
 | 自签证书（无域名节点用） | `/etc/sing-box/bin/tls.cer`、`/etc/sing-box/bin/tls.key` |
 | 日志 | `/var/log/sing-box/access.log` |
-| 备份文件 | `/etc/sing-box/sh/backup/backup-YYYYMMDD-HHMMSS.tar.gz` |
 | Caddy 二进制 | `/usr/local/bin/caddy` |
 | Caddy 主配置 | `/etc/caddy/Caddyfile` |
 | Caddy 站点配置（按域名） | `/etc/caddy/QDwbd/*.conf` |
@@ -544,14 +524,7 @@ AiMi restore backup-20261205-193000.tar.gz    # 恢复指定备份（只给文�
 
 ### 7.2 节点删了能不能恢复？
 
-`del` / `ddel` 删除没有二次确认，删前也不会自动备份，删掉的节点文件无法直接找回。恢复只能靠之前 `AiMi backup` 打出来的备份：
-
-```bash
-AiMi restore                # 恢复最新的备份
-AiMi restore backup-20261205-193000.tar.gz
-```
-
-建议：删节点、改配置之前先 `AiMi backup`。`fix-all` 执行前会自动备份一次，但 `del` 不会。
+不能。`del` / `ddel` 删除没有二次确认，删掉的节点文件无法找回。删节点前请确认。
 
 ### 7.3 证书怎么申请？
 
@@ -590,9 +563,8 @@ AiMi test
 再根据情况处理：
 
 - 指定版本重装核心：`AiMi update core v1.11.0`。
-- 核心起不来、配置有问题：`AiMi fix-all`（执行前自动备份）或 `AiMi fix-config.json` 重建主配置。
+- 核心起不来、配置有问题：`AiMi fix-all` 或 `AiMi fix-config.json` 重建主配置。
 - 都不行就重装脚本：`AiMi reinstall`。
-- 升级前先 `AiMi backup`，出问题用 `AiMi restore` 恢复配置。
 
 ### 7.6 端口被占用怎么办？
 
@@ -638,12 +610,12 @@ AiMi un
 
 - 如果装了 Caddy，会让选只卸载 sing-box，还是 sing-box 和 Caddy 一起卸载。
 - 只卸载 sing-box 时，Caddy 和它的配置、证书会保留。
-- 卸载会删除 `/etc/sing-box`（含脚本、节点配置、主配置、备份）、日志目录、`/usr/local/bin/AiMi` 软链、systemd 服务和 `.bashrc` 里的 `AiMi` / `万物` alias。
+- 卸载会删除 `/etc/sing-box`（含脚本、节点配置、主配置）、日志目录、`/usr/local/bin/AiMi` 软链、systemd 服务和 `.bashrc` 里的 `AiMi` / `万物` alias。
 
-> 注意：备份文件放在 `/etc/sing-box/sh/backup/` 下，卸载时会一起删掉。卸载前如果想保留配置，先把备份文件拷出来，例如：
+> 注意：卸载会删除 `/etc/sing-box` 下的全部节点配置。卸载前如果想保留配置，先把配置目录拷出来，例如：
 >
 > ```bash
-> cp /etc/sing-box/sh/backup/backup-*.tar.gz /root/
+> cp -r /etc/sing-box/conf /root/
 > ```
 
 ---

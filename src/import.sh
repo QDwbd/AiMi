@@ -12,11 +12,11 @@ in_conf() {
     [[ $? != 0 || ! $is_inbounds_count || $is_inbounds_count -eq 0 ]] && warn "无法读取此文件: $1" && return
     is_up_var_set=(null is_protocol port uuid trojan_password ss_method ss_password door_port door_addr is_socks_user is_socks_pass net is_reality net_type ws_path ws_host h2_path h2_host is_servername is_public_key is_private_key)
     for ((is_inbound_idx = 0; is_inbound_idx < is_inbounds_count; is_inbound_idx++)); do
-        is_conf_args=$(jq ".inbounds[$is_inbound_idx]|.protocol,.port,(.settings|(.clients[0]|.id,.password),.method,.password,.port,.address,(.accounts[0]|.user,.pass)),(.streamSettings|.network,.security,.tcpSettings.header.type,(.wsSettings|.path,.headers.Host),(.httpSettings|.path,.host[0]),(.realitySettings|.serverNames[0],.publicKey,.privateKey))" "$1")
+        is_conf_args=$(jq -r ".inbounds[$is_inbound_idx]|.protocol,.port,(.settings|(.clients[0]|.id,.password),.method,.password,.port,.address,(.accounts[0]|.user,.pass)),(.streamSettings|.network,.security,.tcpSettings.header.type,(.wsSettings|.path,.headers.Host),(.httpSettings|.path,.host[0]),(.realitySettings|.serverNames[0],.publicKey,.privateKey))" "$1")
         [[ $? != 0 ]] && warn "无法读取此文件: $1" && continue
         unset "${is_up_var_set[@]}" path host tmp_tlsport is_tips_msg is_add_ok
         i=0
-        mapfile -t is_conf_values < <(sed 's/""/null/g;s/"//g' <<<"$is_conf_args")
+        mapfile -t is_conf_values <<<"$is_conf_args"
         for v in "${is_conf_values[@]}"; do
             ((i++))
             export ${is_up_var_set[$i]}="${v}"
@@ -31,7 +31,7 @@ in_conf() {
             if [[ $is_caddy && -f $is_caddy_conf/$host.conf ]]; then
                 tmp_tlsport=$(egrep -o "$host:[1-9][0-9]?+" $is_caddy_conf/$host.conf | sed s/.*://)
             fi
-            [[ $tmp_tlsport ]] && https_port=$tmp_tlsport
+            [[ $tmp_tlsport ]] && is_https_port=$tmp_tlsport
             add $is_protocol-$net-tls && is_add_ok=1 && is_import_tls=1
         else
             case $is_protocol in

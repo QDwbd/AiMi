@@ -43,6 +43,7 @@ ProtectSystem=full
 WantedBy=multi-user.target"
         ;;
     esac
-    systemctl enable $1
-    systemctl daemon-reload
+    [[ -f /lib/systemd/system/$1.service ]] || return 1
+    systemctl enable $1 || return 1
+    systemctl daemon-reload || return 1
 }

@@ -91,11 +91,17 @@ if [[ ! -f $is_tls_cer || ! -f $is_tls_key ]] && [[ -x $is_core_bin ]]; then
 fi
 if [[ -f $is_caddy_bin && -d $is_caddy_dir && $is_caddy_service ]]; then
     is_caddy=1
-    [[ ! $(grep '\-\-adapter caddyfile' /lib/systemd/system/caddy.service) ]] && {
-        load systemd.sh
-        install_service caddy
-        systemctl restart caddy &
-    }
+    if [[ ! $(grep '\-\-adapter caddyfile' /lib/systemd/system/caddy.service) ]]; then
+        if [[ $(grep -F "$is_caddyfile" /lib/systemd/system/caddy.service) ]]; then
+            # 是 AiMi 的 unit 但缺了 adapter 参数，修复它
+            load systemd.sh
+            install_service caddy
+            systemctl restart caddy &
+        else
+            # 用户自定义的 Caddy unit（不用 AiMi 的 Caddyfile），不改它，只提示
+            warn "检测到 Caddy 使用自定义 unit（未用 AiMi 的 Caddyfile），未改动。如需 AiMi 管理 Caddy，请手动将 unit 改为使用 $is_caddyfile。"
+        fi
+    fi
     is_tmp_http_port=$(egrep '^ {2,}http_port|^http_port' $is_caddyfile | egrep -o '[0-9]+')
     is_tmp_https_port=$(egrep '^ {2,}https_port|^https_port' $is_caddyfile | egrep -o '[0-9]+')
     [[ $is_tmp_http_port ]] && is_http_port=$is_tmp_http_port

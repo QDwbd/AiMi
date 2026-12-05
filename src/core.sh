@@ -156,6 +156,7 @@ get_ip() {
     local ip_line
     ip_line=$(_wget -4 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
     [[ -z $ip_line ]] && ip_line=$(_wget -6 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
+    [[ -z $ip_line ]] && ip_line=$(hostname -I 2>/dev/null | awk '{print $1}')
     [[ $ip_line ]] && ip=$ip_line
     [[ ! $ip ]] && {
         err "获取服务器 IP 失败.."
@@ -691,13 +692,14 @@ uninstall() {
     fi
     manage stop &>/dev/null
     manage disable &>/dev/null
-    rm -rf $is_core_dir $is_log_dir $is_sh_bin ${is_sh_bin/$is_sh_name/AiMi} /lib/systemd/system/$is_core.service
+    rm -rf $is_core_dir $is_log_dir $is_sh_bin ${is_sh_bin/$is_sh_name/万物} /lib/systemd/system/$is_core.service
     sed -i "/alias $is_sh_name=/d;/alias AiMi=/d" /root/.bashrc
     if [[ $REPLY == '2' ]]; then
         manage stop caddy &>/dev/null
         manage disable caddy &>/dev/null
-        rm -rf $is_caddy_dir $is_caddy_bin /lib/systemd/system/caddy.service
+        rm -rf $is_caddy_dir $is_caddy_data $is_caddy_bin /lib/systemd/system/caddy.service
     fi
+    systemctl daemon-reload &>/dev/null
     [[ $is_install_sh ]] && return
     _green "\n卸载完成!"
     msg "脚本哪里需要完善? 请反馈"
@@ -1403,8 +1405,10 @@ get_install_caddy() {
         _green "\n安装 Caddy 实现自动配置 TLS.\n"
         load download.sh
         download caddy
+        [[ -x $is_caddy_bin ]] || err "安装 Caddy 失败：$is_caddy_bin 不存在或不可执行."
         load systemd.sh
-        install_service caddy &>/dev/null
+        install_service caddy &>/dev/null || err "安装 Caddy 服务失败."
+        [[ -f /lib/systemd/system/caddy.service ]] || err "安装 Caddy 服务失败：unit 文件未生成."
         is_caddy=1
         _green "安装 Caddy 成功.\n"
 }
@@ -2140,34 +2144,28 @@ update() {
         is_new_ver=$latest_ver
     fi
     download $is_update_name $is_new_ver
-    msg "更新成功, 当前 $is_show_name 版本: $(_green $is_new_ver)\n"
+    if [[ $is_update_name == 'sh' ]]; then
+        # 脚本更新后当前进程仍是旧版，读新文件的版本号
+        is_actual_ver=$(grep -o 'is_sh_ver=[^ ]*' $is_sh_dir/$is_sh_name.sh 2>/dev/null | head -n1 | cut -d= -f2)
+        [[ $is_actual_ver ]] || is_actual_ver=$is_new_ver
+        msg "更新成功, 当前 $is_show_name 版本: $(_green $is_actual_ver)（下次运行生效）\n"
+    else
+        is_run_fail=
+        manage restart $is_update_name
+        # 取实际装上的版本（不是目标版本号）
+        if [[ $is_update_name == 'core' ]]; then
+            is_actual_ver=v$($is_core_bin version 2>/dev/null | head -n1 | egrep -o '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1)
+        else
+            is_actual_ver=$($is_caddy_bin version 2>/dev/null | head -n1 | cut -d " " -f1)
+        fi
+        [[ $is_actual_ver ]] || is_actual_ver=$is_new_ver
+        if [[ ! $is_run_fail ]]; then
+            msg "更新成功, 当前 $is_show_name 版本: $(_green $is_actual_ver)\n"
+        else
+            warn "更新已安装（$is_actual_ver），但 $is_show_name 未能正常启动，请手动检查."
+        fi
+    fi
     msg "$(_green 请查看更新说明: https://github.com/$is_update_repo/releases/tag/$is_new_ver)\n"
-    [[ $is_update_name != 'sh' ]] && manage restart $is_update_name &
-}
-# 备份配置目录与主配置到带时间戳的压缩包：$is_sh_dir/backup/backup-YYYYMMDD-HHMMSS.tar.gz
-backup() {
-    is_backup_root=$is_sh_dir/backup
-    mkdir -p "$is_backup_root" || err "无法创建备份目录: $is_backup_root"
-    is_backup_file=$is_backup_root/backup-$(date +%Y%m%d-%H%M%S).tar.gz
-    is_backup_list=()
-    [[ -d $is_conf_dir ]] && is_backup_list+=(-C "$(dirname "$is_conf_dir")" "$(basename "$is_conf_dir")")
-    [[ -f $is_config_json ]] && is_backup_list+=(-C "$(dirname "$is_config_json")" "$(basename "$is_config_json")")
-    [[ ${#is_backup_list[@]} -eq 0 ]] && err "没有可备份的配置."
-    tar czf "$is_backup_file" "${is_backup_list[@]}" || err "备份失败."
-    _green "\n已备份到: $is_backup_file\n"
-}
-# 从备份恢复配置：$1=备份文件（可只给文件名，默认取最新的备份），恢复前先备份当前配置
-restore() {
-    is_backup_root=$is_sh_dir/backup
-    is_restore_file=$1
-    [[ ! $is_restore_file ]] && is_restore_file=$(ls -t $is_backup_root/backup-*.tar.gz 2>/dev/null | head -n1)
-    [[ $is_restore_file != /* ]] && is_restore_file=$is_backup_root/$is_restore_file
-    [[ ! -f $is_restore_file ]] && err "找不到备份文件: ${1:-$is_backup_root/backup-*.tar.gz}"
-    tar tzf "$is_restore_file" &>/dev/null || err "备份文件损坏: $is_restore_file"
-    backup
-    tar xzf "$is_restore_file" -C "$(dirname "$is_conf_dir")" || err "恢复失败."
-    _green "\n已从备份恢复: $is_restore_file\n"
-    manage restart &
 }
 is_main_menu() {
     while :; do
@@ -2269,12 +2267,6 @@ main() {
         load bbr.sh
         _try_enable_bbr
         ;;
-    backup | bak)
-        backup
-        ;;
-    restore | rst)
-        restore $2
-        ;;
     c | config | change)
         change ${@:2}
         ;;
@@ -2298,7 +2290,6 @@ main() {
             return
             ;;
         fix-all)
-            backup
             is_dont_auto_exit=1
             is_no_restart=1
             msg

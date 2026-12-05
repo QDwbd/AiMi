@@ -59,8 +59,8 @@ download() {
         link="${is_gh_url}/${is_caddy_repo}/releases/download/${latest_ver}/caddy_${latest_ver:1}_linux_${is_arch}.tar.gz"
         download_file
         tar zxf "$tmpfile" -C "$tmpdir" || { rm -rf "$tmpdir"; err "解压 ${name} 失败."; }
-        cp -f "$tmpdir/caddy" "$is_caddy_bin"
-        chmod +x "$is_caddy_bin"
+        cp -f "$tmpdir/caddy" "$is_caddy_bin" || { rm -rf "$tmpdir"; err "安装 ${name} 失败：无法复制到 $is_caddy_bin."; }
+        chmod +x "$is_caddy_bin" || { rm -rf "$tmpdir"; err "安装 ${name} 失败：无法设置可执行权限."; }
         ;;
     esac
     rm -rf "$tmpdir"
