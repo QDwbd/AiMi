@@ -336,7 +336,7 @@ create() {
         [[ $is_change || ! $json_str ]] && get protocol $2
         is_add_out='{}'
         [[ $net == "reality" ]] && is_add_out=$(jq -n --arg v "public_key_$is_public_key" '{outbounds:[{type:"direct"},{tag:$v,type:"direct"}]}')
-        is_new_json=$(jq -n --arg tag "$is_config_name" --arg type "$is_protocol" --arg listen "$is_listen_val" --argjson port "$port" --argjson in "{$json_str}" --argjson out "$is_add_out" '{inbounds:[{tag:$tag,type:$type,listen:$listen,listen_port:$port} + $in]} + $out')
+        is_new_json=$(jq -n --arg tag "$is_config_name" --arg type "$is_protocol" --arg listen "$is_listen_val" --argjson port "$port" --argjson out "$is_add_out" "{inbounds:[{tag:\$tag,type:\$type,listen:\$listen,listen_port:\$port,$json_str}]} + \$out")
         [[ $? != 0 || ! $is_new_json ]] && err "生成配置失败, 原配置未改动."
         [[ $is_test_json ]] && return
         [[ $is_gen ]] && {
@@ -1538,12 +1538,14 @@ get_protocol() {
             net=tuic
             is_protocol=$net
             [[ ! $password ]] && password=$uuid
+            password_j=$(jq -n --arg v "$password" '$v')
             is_users="users:[{uuid:$uuid_j,password:$password_j}]"
             json_str="$is_users,congestion_control:\"bbr\",$is_tls_json"
             ;;
         trojan*)
             is_protocol=trojan
             [[ ! $password ]] && password=$uuid
+            password_j=$(jq -n --arg v "$password" '$v')
             is_users="users:[{password:$password_j}]"
             [[ ! $host ]] && {
                 net=trojan
@@ -1554,6 +1556,7 @@ get_protocol() {
             net=hysteria2
             is_protocol=$net
             [[ ! $password ]] && password=$uuid
+            password_j=$(jq -n --arg v "$password" '$v')
             json_str="users:[{password:$password_j}],$is_tls_json"
             ;;
         shadowsocks*)
@@ -1564,6 +1567,8 @@ get_protocol() {
                 ss_password=$uuid
                 [[ $(grep 2022 <<<$ss_method) ]] && ss_password=$(get ss2022)
             }
+            ss_method_j=$(jq -n --arg v "$ss_method" '$v')
+            ss_password_j=$(jq -n --arg v "$ss_password" '$v')
             json_str="method:$ss_method_j,password:$ss_password_j"
             ;;
         direct*)
@@ -1576,12 +1581,15 @@ get_protocol() {
             is_protocol=$net
             [[ ! $is_socks_user ]] && is_socks_user=AiMi
             [[ ! $is_socks_pass ]] && is_socks_pass=$uuid
+            is_socks_user_j=$(jq -n --arg v "$is_socks_user" '$v')
+            is_socks_pass_j=$(jq -n --arg v "$is_socks_pass" '$v')
             json_str="users:[{username: $is_socks_user_j, password: $is_socks_pass_j}]"
             ;;
         anytls*)
             net=anytls
             is_protocol=$net
             [[ ! $password ]] && password=$uuid
+            password_j=$(jq -n --arg v "$password" '$v')
             json_str="users:[{password:$password_j}],${is_tls_json/alpn\:\[\"h3\"\],/}"
             ;;
         mixed*)
@@ -1589,6 +1597,8 @@ get_protocol() {
             is_protocol=$net
             [[ ! $is_socks_user ]] && is_socks_user=AiMi
             [[ ! $is_socks_pass ]] && is_socks_pass=$uuid
+            is_socks_user_j=$(jq -n --arg v "$is_socks_user" '$v')
+            is_socks_pass_j=$(jq -n --arg v "$is_socks_pass" '$v')
             json_str="users:[{username: $is_socks_user_j, password: $is_socks_pass_j}]"
             ;;
         snell*)
@@ -1596,6 +1606,7 @@ get_protocol() {
             is_protocol=$net
             [[ ! $password && $is_psk ]] && password=$is_psk
             [[ ! $password ]] && password=$uuid
+            password_j=$(jq -n --arg v "$password" '$v')
             [[ ! $is_ver ]] && is_ver=5
             [[ $is_ver != 5 && $is_ver != 6 ]] && err "Snell 版本只能是 5 或 6, 当前: $is_ver"
             [[ $is_ver == 6 && ${#password} -lt 12 ]] && {
@@ -1609,6 +1620,7 @@ get_protocol() {
             [[ ! $password && $is_psk ]] && password=$is_psk
             [[ ! $password && $ss_password ]] && password=$ss_password
             [[ ! $password ]] && password=$uuid
+            password_j=$(jq -n --arg v "$password" '$v')
             [[ ! $is_ver ]] && is_ver=3
             [[ $is_ver != 1 && $is_ver != 2 && $is_ver != 3 ]] && {
                 err "ShadowTLS 版本只能是 1, 2 或 3, 当前: $is_ver"
@@ -1642,6 +1654,8 @@ get_protocol() {
             is_protocol=$net
             [[ ! $is_socks_user ]] && is_socks_user=AiMi
             [[ ! $is_socks_pass ]] && is_socks_pass=$uuid
+            is_socks_user_j=$(jq -n --arg v "$is_socks_user" '$v')
+            is_socks_pass_j=$(jq -n --arg v "$is_socks_pass" '$v')
             json_str="users:[{username: $is_socks_user_j, password: $is_socks_pass_j}],tls:{enabled:true,key_path:$is_tls_key_j,certificate_path:$is_tls_cer_j}"
             ;;
         *)
@@ -1651,6 +1665,7 @@ get_protocol() {
         [[ $net ]] && return
         [[ $host && $is_lower =~ "tls" ]] && {
             [[ ! $path ]] && path="/$uuid"
+            path_j=$(jq -n --arg v "$path" '$v')
             is_path_host_json=",path:$path_j,headers:{host:$host_j}"
         }
         case $is_lower in
@@ -1666,6 +1681,8 @@ get_protocol() {
             net=reality
             [[ ! $is_servername ]] && is_servername=$is_random_servername
             [[ ! $is_private_key ]] && get_pbk
+            is_servername_j=$(jq -n --arg v "$is_servername" '$v')
+            is_private_key_j=$(jq -n --arg v "$is_private_key" '$v')
             is_json_add="tls:{enabled:true,server_name:$is_servername_j,reality:{enabled:true,handshake:{server:$is_servername_j,server_port:443},private_key:$is_private_key_j,short_id:[\"\"]}}"
             [[ $is_lower =~ "http" ]] && {
                 is_json_add="$is_json_add,transport:{type:\"http\"}"
