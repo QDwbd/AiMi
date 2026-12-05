@@ -65,7 +65,7 @@ cd AiMi
 bash install.sh
 ```
 
-安装脚本会并行下载 sing-box（默认最新版）、AiMi 脚本和 jq（本机没有时才下载），安装 wget / tar 依赖，打开系统 NTP 时间同步，写入 systemd 服务，最后自动添加一个 VLESS-REALITY 节点。安装失败时直接报安装失败，不再回滚。
+安装脚本会并行下载 sing-box（默认最新版）、AiMi 脚本和 jq（本机没有时才下载），安装 wget / tar 依赖，打开系统 NTP 时间同步，写入 systemd 服务，默认开启 BBR（内核支持时），最后自动添加一个 VLESS-REALITY 节点。安装失败时直接报安装失败，不再回滚。
 
 > 如果已经装过，再次执行安装脚本会提示已安装。如需重装请用 `AiMi reinstall`。
 

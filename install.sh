@@ -351,6 +351,15 @@ main() {
         msg err "安装 ${is_core_name} 服务失败."
         exit_and_del_tmpdir
     }
+    # 默认开启 BBR：内核支持时自动开启，不支持或开启失败时不影响安装
+    _bbr_ver=$(uname -r)
+    _bbr_major=${_bbr_ver%%.*}
+    _bbr_minor=${_bbr_ver#*.}
+    _bbr_minor=${_bbr_minor%%.*}
+    if [[ $_bbr_major -eq 4 && $_bbr_minor -ge 9 ]] || [[ $_bbr_major -ge 5 ]]; then
+        load bbr.sh
+        ( _try_enable_bbr ) || true
+    fi
     mkdir -p $is_conf_dir
     load core.sh
     add reality
