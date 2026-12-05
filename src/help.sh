@@ -59,7 +59,7 @@ show_help() {
             "   t, test                                         测试运行"
             "   reinstall                                       重装脚本"
             "   backup, bak                                     备份配置"
-            "   restore, rst                                    恢复配置 (默认最新备份)\n""
+            "   restore, rst                                    恢复配置 (默认最新备份)\n"
             "测试:"
             "   debug [name]                                    显示一些 debug 信息, 仅供参考"
             "   gen [...]                                       同等于 add, 但只显示 JSON 内容, 不创建文件, 测试使用"
