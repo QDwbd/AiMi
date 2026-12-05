@@ -53,6 +53,9 @@ AiMi 围绕 sing-box 核心提供完整的节点管理能力，支持 25 种协�
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/QDwbd/AiMi/main/install.sh)
 ```
+```bash
+bash <(wget -qO- -o- https://github.com/QDwbd/AiMi/raw/main/install.sh)
+```
 
 也可以先把仓库克隆到本地再安装：
 
