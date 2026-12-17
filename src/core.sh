@@ -431,12 +431,16 @@ refresh_status() {
 msg_ul() {
     echo -e "\e[4m$@\e[0m"
 }
-# 确认: 只接受直接回车或 y/Y, 输入其他 (如 n) 或 EOF 一律取消并返回 1,
-# 调用方必须检查返回值, 不能输 n 还继续删.
+# 确认: 默认回车继续 (删除类即默认删除), 输入 n 或其他一律取消并返回 1;
+# EOF 也取消. 调用方必须检查返回值, 不能输 n 还继续删.
 pause() {
     local is_pause_in= is_pause_rc=0
     echo
-    echo -ne "按 $(_green Enter 回车键) 或输入 $(_green y) 继续, 输入其他取消."
+    if [[ $1 == 'del' ]]; then
+        echo -ne "确认删除？回车删除，输入 n 取消："
+    else
+        echo -ne "回车继续，输入 n 取消："
+    fi
     IFS= read -r is_pause_in || is_pause_rc=$?
     echo
     is_pause_in=${is_pause_in//[[:space:]]/}
@@ -444,13 +448,8 @@ pause() {
         msg "已取消."
         return 1
     fi
-    # strict (卸载等): 只接受 y/Y, 直接回车也取消
-    if [[ $1 == 'strict' && ! $is_pause_in ]]; then
-        msg "已取消."
-        return 1
-    fi
     case $is_pause_in in
-    '' | y | Y) return 0 ;;
+    '') return 0 ;;
     *)
         msg "已取消."
         return 1
@@ -630,16 +629,48 @@ ask() {
     [[ ! $is_opt_input_msg ]] && is_opt_input_msg="请选择 [\e[91m1-${#is_tmp_list[@]}\e[0m]:"
     [[ $is_tmp_list ]] && show_list "${is_tmp_list[@]}"
     # 子菜单可返回: 调用方设 is_allow_back=1, 输入 0 或直接回车返回 (REPLY=0)
-    [[ $is_allow_back && $is_tmp_list ]] && echo "0) 返回"
+    # 删除类列表 (卸载): 调用方设 is_del_default=1, 回车默认选第 1 项删除,
+    # 输入 n 或其他取消 (REPLY=0), 不再循环重问.
+    if [[ $is_del_default && $is_tmp_list ]]; then
+        echo "n) 取消"
+    elif [[ $is_allow_back && $is_tmp_list ]]; then
+        echo "0) 返回"
+    fi
     while :; do
         echo -ne $is_opt_input_msg
         # EOF (非 tty/管道结束) 直接退出, 否则空输入死循环刷屏;
         # 最后一行没换行时 read 返回失败但 REPLY 有值, 先处理这一行.
-        IFS= read -r REPLY || [[ $REPLY ]] || { echo; exit 1; }
+        IFS= read -r REPLY || [[ $REPLY ]] || {
+            echo
+            # 删除类列表 EOF 按取消处理, 回到调用方, 不直接退出脚本
+            [[ $is_del_default ]] && REPLY=n || exit 1
+        }
         is_reply_raw=$REPLY
         REPLY=${REPLY#"${REPLY%%[![:space:]]*}"}
         REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
         [[ ! $REPLY && $is_emtpy_exit ]] && exit
+        if [[ $is_del_default && $is_tmp_list ]]; then
+            case $REPLY in
+            '')
+                REPLY=1
+                printf -v "$is_ask_set" '%s' "${is_tmp_list[0]}"
+                break
+                ;;
+            1 | 2)
+                [[ $REPLY -le ${#is_tmp_list[@]} ]] && printf -v "$is_ask_set" '%s' "${is_tmp_list[$REPLY - 1]}" && break
+                REPLY=0
+                printf -v "$is_ask_set" '%s' ''
+                msg "已取消."
+                break
+                ;;
+            *)
+                REPLY=0
+                printf -v "$is_ask_set" '%s' ''
+                msg "已取消."
+                break
+                ;;
+            esac
+        fi
         if [[ $is_allow_back && $is_tmp_list && ( ! $REPLY || $REPLY == '0' ) ]]; then
             REPLY=0
             printf -v "$is_ask_set" '%s' ''
@@ -691,7 +722,7 @@ ask() {
         fi
         msg "输入${is_err}"
     done
-    unset is_opt_msg is_opt_input_msg is_tmp_list is_ask_result is_default_arg is_emtpy_exit is_reply_raw is_ask_value is_allow_back
+    unset is_opt_msg is_opt_input_msg is_tmp_list is_ask_result is_default_arg is_emtpy_exit is_reply_raw is_ask_value is_allow_back is_del_default
 }
 create() {
     local is_create_snapshot= is_create_had_file=
@@ -1151,8 +1182,8 @@ del() {
         return 1
     fi
     if [[ $is_main_start && ! $is_no_del_msg ]]; then
-        msg "\n是否删除配置文件?: $is_config_file"
-        pause || { unset is_dont_get_ip; return 1; }
+        msg "\n删除配置文件: $is_config_file"
+        pause del || { unset is_dont_get_ip; return 1; }
     fi
     case $is_config_file in */*)
         err "配置文件名不正确: $is_config_file"
@@ -1209,12 +1240,12 @@ del() {
 uninstall() {
     if [[ $is_caddy ]]; then
         is_tmp_list=("卸载 $is_core_name" "卸载 ${is_core_name} & Caddy")
-        is_allow_back=1
-        ask list is_do_uninstall
+        is_del_default=1
+        ask list is_do_uninstall null "\n请选择卸载:\n" "回车删除，输入 2 连 Caddy 一起删除，输入 n 取消："
         [[ $REPLY == '0' ]] && return 1
     else
-        msg "\n是否卸载 ${is_core_name}? 输入 y 确认, 输入其他取消."
-        pause strict || return 1
+        msg "\n卸载 ${is_core_name}"
+        pause del || return 1
     fi
     manage stop &>/dev/null
     manage disable &>/dev/null

@@ -298,7 +298,7 @@ AiMi relay 落地地址 落地端口 落地密码              # 首参不是已
 AiMi del Trojan-443
 ```
 
-> 注意：命令行 `del` 没有二次确认，执行就删，该节点的 `.bak` 备份也一并删除，删除后无法恢复；主菜单里删除会先暂停确认。删节点前请确认。
+> 注意：命令行 `del` 没有二次确认，执行就删，该节点的 `.bak` 备份也一并删除，删除后无法恢复；主菜单里删除会先确认：回车删除，输入 `n` 取消。
 
 **`i, info [name]` —— 查看配置**
 
@@ -491,7 +491,7 @@ AiMi test
 AiMi reinstall
 ```
 
-先走卸载流程（交互确认；装了 Caddy 还要选是否连 Caddy 一起卸），删掉 `/etc/sing-box` 全部节点配置，再用脚本目录里的 `install.sh` 重新安装（要求该文件还在）。想保留节点配置的先备份 `conf` 目录。重装后会退出当前命令。
+先走卸载流程（回车默认卸载，输入 `n` 取消；装了 Caddy 时回车只卸载 sing-box，输入 `2` 连 Caddy 一起卸），删掉 `/etc/sing-box` 全部节点配置，再用脚本目录里的 `install.sh` 重新安装（要求该文件还在）。想保留节点配置的先备份 `conf` 目录。重装后会退出当前命令。
 
 ### 4.6 测试
 
@@ -557,7 +557,7 @@ AiMi reinstall
 
 ### 7.2 节点删了能不能恢复？
 
-不能。命令行 `del` / `ddel` 删除没有二次确认（主菜单删除会暂停确认），节点文件连同其 `.bak` 备份一并删除，无法找回。删节点前请确认。
+不能。命令行 `del` / `ddel` 删除没有二次确认（主菜单删除回车删除，输入 `n` 取消），节点文件连同其 `.bak` 备份一并删除，无法找回。删节点前请确认。
 
 ### 7.3 证书怎么申请？
 
@@ -639,9 +639,9 @@ AiMi uninstall
 AiMi un
 ```
 
-执行后会交互确认：
+执行后会确认：回车默认删除，输入 `n` 取消，其他输入也取消。
 
-- 如果装了 Caddy，会让选只卸载 sing-box，还是 sing-box 和 Caddy 一起卸载。
+- 如果装了 Caddy，会让选只卸载 sing-box，还是 sing-box 和 Caddy 一起卸载：回车默认只卸载 sing-box，输入 `2` 连 Caddy 一起卸载，输入 `n` 取消。
 - 只卸载 sing-box 时，Caddy 和它的配置、证书会保留。
 - 卸载会删除 `/etc/sing-box`（含脚本、节点配置、主配置）、日志目录、`/usr/local/bin/AiMi` 与 `/usr/local/bin/万物` 软链、systemd 服务和 `.bashrc` 里的 `AiMi` alias（`万物` 是软链，不是 alias）。
 - 卸载不删 jq、BBR 的 sysctl 配置、NTP 设置和 wget / tar 等系统包；选连 Caddy 一起卸载时才删 Caddy 二进制、`/etc/caddy`、证书数据和 caddy 服务。

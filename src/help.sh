@@ -30,7 +30,7 @@ show_help() {
             "   cert [domain]                                   申请/复用受信任证书; 已有站点不覆盖, 只重启 Caddy 触发申请/续期, 无站点才建伪装站"
             "   relay [name] [server] [port] [password]         添加中转; 首参是已有节点名则改该节点, 否则作落地地址新建独立中转"
             "   c, change [name] [option] [args... | auto]      更改配置"
-            "   d, del [name]                                   删除配置** (命令行无确认, 主菜单删除会暂停确认)"
+            "   d, del [name]                                   删除配置** (命令行直接删除, 主菜单回车删除、输入 n 取消)"
             "   i, info [name]                                  查看配置"
             "   client [name]                                   生成对应的 $is_core_name 客户端配置 (Direct 不支持; Naive 需 >= 1.13.0, Snell 需 >= 1.14.0)"
             "   url [name]                                      分享链接 (Snell/ShadowTLS/Direct 无链接)"
@@ -59,7 +59,7 @@ show_help() {
             "   fix-caddyfile                                   修复 Caddyfile"
             "   fix-config.json                                 修复 config.json (保留已有 dns/route/ntp/outbounds)\n"
             "管理:"
-            "   un, uninstall                                   卸载"
+            "   un, uninstall                                   卸载 (回车删除, 输入 n 取消)"
             "   u, update [core | sh | caddy] [ver]             更新"
             "   U, update.sh                                    更新脚本"
             "   s, status                                       运行状态"
@@ -93,7 +93,7 @@ show_help() {
         for v in "${help_info[@]}"; do
             msg "$v"
         done
-        msg "谨慎使用 del, ddel, 命令行执行会直接删除配置; 无需确认 (主菜单删除会暂停确认)"
+        msg "谨慎使用 del, ddel, 命令行执行会直接删除配置; 主菜单删除回车删除, 输入 n 取消"
         msg "反馈问题) $(msg_ul "https://github.com/${is_sh_repo}/issues") "
         ;;
     esac
