@@ -121,7 +121,7 @@ ver_ge() {
 
 refresh_core_version() {
     is_core_ver=
-    [[ -x $is_core_bin ]] && is_core_ver=$($is_core_bin version 2>/dev/null | head -n1 | egrep -o '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1)
+    [[ -x $is_core_bin ]] && is_core_ver=$($is_core_bin version 2>/dev/null | head -n1 | grep -E -o '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1)
     unset is_new_dns
     # 新 DNS 格式 1.12 引入、prefer_go 1.13 引入、旧格式 1.14 移除; 1.13 起统一写新格式.
     # 版本读不到时不猜格式 (is_new_dns 为空), 由调用方按已有配置判断或报错, 避免写坏.
@@ -157,6 +157,56 @@ url_encode() {
 is_valid_host() {
     [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]
 }
+# 目标/落地地址: 域名 (含单标签如 localhost)、IPv4、IPv6
+is_valid_addr() {
+    [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$ ]] && return 0
+    [[ $1 =~ ^[0-9a-fA-F:]+$ && $1 == *:* ]] && return 0
+    return 1
+}
+# Caddy 受信任证书是否真的可信: 路径在 Caddy 数据目录且未过期.
+# 过期/读不到按自签处理 (链接带跳过验证), 并警告; 无 openssl 时无法查, 保持原判定.
+cert_is_trusted() {
+    [[ $is_tls_cer == $is_caddy_data/* ]] || return 1
+    [[ $(type -P openssl) ]] || return 0
+    if [[ ! -f $is_tls_cer ]] || ! openssl x509 -in "$is_tls_cer" -noout -checkend 0 &>/dev/null; then
+        warn "证书 ($is_tls_cer) 已过期或无法读取, 按自签名证书处理, 请检查 Caddy 续期."
+        return 1
+    fi
+    return 0
+}
+# 同域名是否已被其他节点占用: TLS 传输节点 (transport.host) 与带证书域名节点
+# (certificate_path 含 /域名/) 共用同一个 Caddy 站点文件, 后加的会覆盖先加的.
+# 更改自己那个文件不算占用. 找到输出占用文件名.
+host_used_by_other() {
+    local is_hu_host=${1,,} is_hu_file is_hu_name
+    [[ $is_conf_dir && -d $is_conf_dir ]] || return 1
+    for is_hu_file in "$is_conf_dir"/*.json; do
+        [[ -f $is_hu_file ]] || continue
+        is_hu_name=${is_hu_file##*/}
+        case $is_hu_name in *dynamic-port-*-link*) continue ;; esac
+        [[ $is_change && $is_config_file && $is_hu_name == "$is_config_file" ]] && continue
+        if [[ ${is_hu_name,,} == *-"$is_hu_host".json ]] || jq -e --arg h "$is_hu_host" '([.. | objects | (.transport.host // .transport.headers.host // empty) | if type == "array" then .[] else . end] | map(ascii_downcase) | index($h) != null) or ([.. | objects | .certificate_path // empty | select(contains("/" + $h + "/"))] | length > 0)' "$is_hu_file" >/dev/null 2>&1; then
+            echo "$is_hu_name"
+            return 0
+        fi
+    done
+    return 1
+}
+# 写操作互斥锁: 两个 AiMi 同时 add/change/del 会互相覆盖配置/Caddy 站点.
+# 只读命令不锁. flock 不可用时警告后继续 (不因缺工具锁死全部管理功能).
+acquire_lock() {
+    [[ $is_aimi_lock_held ]] && return 0
+    if [[ ! $(type -P flock) ]]; then
+        warn "未找到 flock, 本次操作无并发锁, 请勿同时运行多个 $is_sh_name 写操作."
+        return 0
+    fi
+    mkdir -p "$is_core_dir" || err "无法创建目录: $is_core_dir"
+    exec 9>"$is_core_dir/.aimi.lock" || err "无法打开锁文件: $is_core_dir/.aimi.lock"
+    flock -n 9 || err "另一个 $is_sh_name 正在执行写操作, 请等它完成后再试."
+    # 子进程 (重装时 bash install.sh) 继承此标志, 不与父进程自锁死
+    is_aimi_lock_held=1
+    export is_aimi_lock_held
+}
 # 协议版本门槛: Snell 1.14 新增, AnyTLS 1.12 新增. 已知旧核心明确报错不生成;
 # 版本读不到时不拦 (写入 check 会兜底), 避免误杀.
 check_protocol_version() {
@@ -179,7 +229,7 @@ check_protocol_version() {
 # is_tls_key/is_tls_cer/is_http_port/is_https_port 是环境默认值, 恢复成 init 读到的实际值.
 # 模式标志 (is_gen/is_no_auto_tls/is_main_start/is_no_restart/is_new_install) 不动.
 reset_node_state() {
-    unset json_str net is_protocol is_users is_json_add is_tls_json is_path_host_json is_servername is_private_key is_public_key port uuid password ss_password ss_method path host door_addr door_port is_socks_user is_socks_pass is_ver is_psk is_handshake is_reality net_type is_cert_domain username is_json_str is_add_out is_new_json is_listen_val is_tmp_https_port is_up_var_set old_host is_use_tls is_install_caddy is_config_name is_config_file is_no_del_msg is_tcp_http is_no_url_tips is_naive_tips is_quic_add is_url is_insecure is_trusted_cert is_can_change is_info_show is_info_str is_color is_flow is_net_type is_type is_info_uuid is_info_net is_tmp_info_port is_vmess_url is_client is_client_type is_client_id_json is_stream is_stls_detour is_stls_inner_port is_stls_inner_method is_stls_inner_password is_tls_key_json is_tls_cer_json is_addr is_host_dns is_new_protocol is_auto is_set_new_protocol is_change_id is_old_net is_err_tips is_add_opts is_lower is_tmp_use_type is_change is_dont_show_info relay_net relay_protocol relay_password relay_method relay_port relay_server relay_server_port relay_server_password is_relay_file is_relay_on_node is_relay_inbound is_relay_outbound is_relay_out_tag is_run_fail is_use_port is_use_uuid is_use_host is_use_path is_use_pass is_use_method is_use_door_addr is_use_door_port is_use_socks_user is_use_socks_pass is_use_servername is_use_snell_ver is_use_stls_ver is_use_handshake is_use_domain is_port_exclude is_del_host is_dont_get_ip is_no_manage_msg is_auto_get_config is_test_json is_new_ver latest_ver is_actual_ver is_relay_matches is_relay_out_obj relay_password_j relay_server_j relay_server_password_j relay_method_j is_cert_dir is_cert_crt is_cert_key is_cert_end is_new_port is_new_host is_new_path is_new_pass is_new_uuid is_new_method is_new_door_addr is_new_door_port is_new_servername is_new_proxy_site is_new_private_key is_new_public_key is_change_msg is_file_str is_json_queries is_stls_handshake is_stls_handshake_addr is_stls_handshake_port proxy_site
+    unset json_str net is_protocol is_users is_json_add is_tls_json is_path_host_json is_servername is_private_key is_public_key port uuid password ss_password ss_method path host door_addr door_port is_socks_user is_socks_pass is_ver is_psk is_handshake is_reality net_type is_cert_domain username is_json_str is_add_out is_new_json is_listen_val is_tmp_https_port is_up_var_set old_host is_use_tls is_install_caddy is_config_name is_config_file is_no_del_msg is_tcp_http is_no_url_tips is_naive_tips is_url is_insecure is_trusted_cert is_can_change is_info_show is_info_str is_color is_flow is_net_type is_type is_info_uuid is_info_net is_tmp_info_port is_vmess_url is_client is_client_type is_client_id_json is_stls_detour is_stls_inner_port is_stls_inner_method is_stls_inner_password is_tls_key_json is_tls_cer_json is_addr is_host_dns is_new_protocol is_auto is_set_new_protocol is_change_id is_old_net is_err_tips is_add_opts is_lower is_tmp_use_type is_change is_dont_show_info relay_net relay_protocol relay_password relay_method relay_port relay_server relay_server_port relay_server_password is_relay_file is_relay_on_node is_relay_inbound is_relay_outbound is_relay_out_tag is_run_fail is_use_port is_use_uuid is_use_host is_use_path is_use_pass is_use_method is_use_door_addr is_use_door_port is_use_socks_user is_use_socks_pass is_use_servername is_use_snell_ver is_use_stls_ver is_use_handshake is_use_domain is_port_exclude is_del_host is_dont_get_ip is_no_manage_msg is_auto_get_config is_test_json is_new_ver latest_ver is_actual_ver is_relay_matches is_relay_out_obj relay_password_j relay_server_j relay_server_password_j relay_method_j is_cert_dir is_cert_crt is_cert_key is_cert_end is_new_port is_new_host is_new_path is_new_pass is_new_uuid is_new_method is_new_door_addr is_new_door_port is_new_servername is_new_proxy_site is_new_private_key is_new_public_key is_change_msg is_file_str is_json_queries is_stls_handshake is_stls_handshake_addr is_stls_handshake_port proxy_site
     is_tls_key=$is_default_tls_key
     is_tls_cer=$is_default_tls_cer
     is_http_port=$is_default_http_port
@@ -381,11 +431,31 @@ refresh_status() {
 msg_ul() {
     echo -e "\e[4m$@\e[0m"
 }
+# 确认: 只接受直接回车或 y/Y, 输入其他 (如 n) 或 EOF 一律取消并返回 1,
+# 调用方必须检查返回值, 不能输 n 还继续删.
 pause() {
+    local is_pause_in= is_pause_rc=0
     echo
-    echo -ne "按 $(_green Enter 回车键) 继续, 或按 $(_red Ctrl + C) 取消."
-    read -rs -d $'\n' || true
+    echo -ne "按 $(_green Enter 回车键) 或输入 $(_green y) 继续, 输入其他取消."
+    IFS= read -r is_pause_in || is_pause_rc=$?
     echo
+    is_pause_in=${is_pause_in//[[:space:]]/}
+    if [[ $is_pause_rc != 0 && ! $is_pause_in ]]; then
+        msg "已取消."
+        return 1
+    fi
+    # strict (卸载等): 只接受 y/Y, 直接回车也取消
+    if [[ $1 == 'strict' && ! $is_pause_in ]]; then
+        msg "已取消."
+        return 1
+    fi
+    case $is_pause_in in
+    '' | y | Y) return 0 ;;
+    *)
+        msg "已取消."
+        return 1
+        ;;
+    esac
 }
 get_uuid() {
     tmp_uuid=$(cat /proc/sys/kernel/random/uuid)
@@ -443,7 +513,8 @@ is_test() {
         [[ $2 =~ ^[A-Za-z0-9_]([A-Za-z0-9_.-])*\.[A-Za-z0-9_]+$ ]] && echo "$2"
         ;;
     path)
-        [[ $2 =~ ^/[A-Za-z0-9_]([A-Za-z0-9_/-])*[A-Za-z0-9_]$ ]] && echo "$2"
+        # 允许 /a、/ws/、/ 这类短路径与尾斜杠, 不允许 //、空格、?、#
+        [[ $2 =~ ^/([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]*$ && $2 != *"/../"* && $2 != */.. ]] && echo "$2"
         ;;
     uuid)
         [[ $2 =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] && echo "$2"
@@ -459,6 +530,14 @@ is_port_used() {
     # 是自己那个配置文件名, 排除它, 否则自己的旧端口永远判占用.
     local is_pu_hex is_pu_file
     [[ $1 =~ ^[0-9]+$ ]] || return
+    # 已有 Caddy 配置时其 http/https 端口保留: Caddy 停着时监听表里没有,
+    # 新节点占了 80/443, Caddy 再启动就冲突.
+    if [[ $is_caddy || ( $is_caddyfile && -f $is_caddyfile ) ]]; then
+        if [[ $1 == "$is_default_http_port" || $1 == "$is_default_https_port" ]]; then
+            echo "$1"
+            return
+        fi
+    fi
     printf -v is_pu_hex '%04X' "$1" 2>/dev/null || return
     for is_pu_file in /proc/net/tcp /proc/net/tcp6; do
         [[ -r $is_pu_file ]] || continue
@@ -550,6 +629,8 @@ ask() {
     msg $is_opt_msg
     [[ ! $is_opt_input_msg ]] && is_opt_input_msg="请选择 [\e[91m1-${#is_tmp_list[@]}\e[0m]:"
     [[ $is_tmp_list ]] && show_list "${is_tmp_list[@]}"
+    # 子菜单可返回: 调用方设 is_allow_back=1, 输入 0 或直接回车返回 (REPLY=0)
+    [[ $is_allow_back && $is_tmp_list ]] && echo "0) 返回"
     while :; do
         echo -ne $is_opt_input_msg
         # EOF (非 tty/管道结束) 直接退出, 否则空输入死循环刷屏;
@@ -559,6 +640,11 @@ ask() {
         REPLY=${REPLY#"${REPLY%%[![:space:]]*}"}
         REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
         [[ ! $REPLY && $is_emtpy_exit ]] && exit
+        if [[ $is_allow_back && $is_tmp_list && ( ! $REPLY || $REPLY == '0' ) ]]; then
+            REPLY=0
+            printf -v "$is_ask_set" '%s' ''
+            break
+        fi
         [[ ! $REPLY && $is_default_arg ]] && printf -v "$is_ask_set" '%s' "$is_default_arg" && break
         [[ "$REPLY" == "${is_str}2${is_get}3${is_opt}3" && $is_ask_set == 'is_main_pick' ]] && {
             msg "\n${is_get}2${is_str}3${is_msg}3b${is_tmp}o${is_opt}y\n" && exit
@@ -571,7 +657,7 @@ ask() {
                 }
                 # 更改时输入自己现在的端口不算占用 (监听表和已有配置里都是自己);
                 # host 节点改 Caddy https 端口时 443 被 Caddy 监听也不算占用
-                if [[ $(is_test port_used $REPLY) && $is_ask_set != 'door_port' ]] && ! [[ $is_change && $REPLY == "$port" ]] && ! [[ $is_ask_set == 'is_new_port' && $REPLY == 443 && $is_caddy && $host ]]; then
+                if [[ $(is_test port_used $REPLY) && $is_ask_set != 'door_port' ]] && ! [[ $is_change && $REPLY == "$port" ]] && ! [[ $is_ask_set == 'is_new_port' && $REPLY == "$is_default_https_port" && $is_caddy && $host ]]; then
                     msg "$is_err 无法使用 ($REPLY) 端口."
                     continue
                 fi
@@ -605,9 +691,10 @@ ask() {
         fi
         msg "输入${is_err}"
     done
-    unset is_opt_msg is_opt_input_msg is_tmp_list is_ask_result is_default_arg is_emtpy_exit is_reply_raw is_ask_value
+    unset is_opt_msg is_opt_input_msg is_tmp_list is_ask_result is_default_arg is_emtpy_exit is_reply_raw is_ask_value is_allow_back
 }
 create() {
+    local is_create_snapshot= is_create_had_file=
     case $1 in
     server)
         check_protocol_version "$2" || return 1
@@ -659,9 +746,21 @@ create() {
             return 1
         fi
         ensure_default_tls_cert "$is_new_json" || return 1
-        write_json_file "$is_json_file" "$is_new_json" || { err "写入配置失败, 原配置未改动."; return 1; }
+        # 写前快照: 后面 Caddy 站点创建失败时回滚 (新文件删除/覆盖文件恢复),
+        # 改名时旧节点文件等 Caddy 成功后才删, 失败不留半成品也不丢旧节点.
+        if [[ -f $is_json_file ]]; then
+            is_create_snapshot=$(mktemp "$is_conf_dir/.tmp.XXXXXXXX") && cp -p "$is_json_file" "$is_create_snapshot" && is_create_had_file=1 || {
+                [[ $is_create_snapshot ]] && rm -f "$is_create_snapshot"
+                err "备份原配置失败, 原配置未改动."
+                return 1
+            }
+        fi
+        write_json_file "$is_json_file" "$is_new_json" || {
+            [[ $is_create_snapshot ]] && rm -f "$is_create_snapshot"
+            err "写入配置失败, 原配置未改动."
+            return 1
+        }
         unset is_conf_dir_empty
-        [[ $is_change && $is_config_file && $is_config_file != $is_config_name ]] && is_no_del_msg=1 && del "$is_config_file"
         if [[ $is_new_install ]]; then
             create config.json
         fi
@@ -669,11 +768,30 @@ create() {
             if [[ $(grep -i quic <<<$net) ]]; then
 
                 warn "QUIC 传输无法由 Caddy 终结 TLS, 已跳过 Caddy, 节点自带(自签)证书公网监听; 客户端需跳过证书校验."
-            else
-                create caddy "$net"
+            elif ! create caddy "$net"; then
+                if [[ $is_create_had_file ]]; then
+                    cp -f "$is_create_snapshot" "$is_json_file" && chmod 600 "$is_json_file"
+                else
+                    rm -f "$is_json_file"
+                fi
+                [[ $is_create_snapshot ]] && rm -f "$is_create_snapshot"
+                warn "Caddy 站点创建失败, 已回滚节点配置, 原配置未改动."
+                return 1
             fi
         fi
-        [[ ! $is_no_restart ]] && manage restart
+        [[ $is_create_snapshot ]] && rm -f "$is_create_snapshot"
+        if [[ $is_change && $is_config_file && $is_config_file != $is_config_name ]]; then
+            is_no_del_msg=1
+            del "$is_config_file" || warn "新配置已写入, 但旧配置删除失败: $is_config_file, 请手动删除."
+            # del 删了旧域名站点后 Caddy 还在跑旧站点, 再重启一次加载新状态
+            [[ $is_del_host && ! $is_no_restart ]] && manage restart caddy
+        fi
+        # is_no_restart 不是失败, 不能让末尾条件测试的假值冒充 create 失败
+        if [[ ! $is_no_restart ]]; then
+            manage restart
+            return $?
+        fi
+        return 0
         ;;
     client)
         is_client=1
@@ -691,13 +809,17 @@ create() {
         ;;
     caddy)
         load caddy.sh
-        [[ $is_install_caddy ]] && caddy_config new
+        if [[ $is_install_caddy ]]; then
+            caddy_config new || return 1
+        fi
+        [[ ! -d $is_caddy_conf ]] && { mkdir -p "$is_caddy_conf" || return 1; }
         [[ ! $(grep -F "$is_caddy_conf" "$is_caddyfile" 2>/dev/null) ]] && {
-            msg "import $is_caddy_conf/*.conf" >>"$is_caddyfile"
+            msg "import $is_caddy_conf/*.conf" >>"$is_caddyfile" || return 1
         }
-        [[ ! -d $is_caddy_conf ]] && mkdir -p "$is_caddy_conf"
-        caddy_config "$2"
+        caddy_config "$2" || return 1
+        # 重启失败不算站点创建失败 (站点已校验通过), manage 自己会报失败
         [[ ! $is_no_restart ]] && manage restart caddy
+        return 0
         ;;
     config.json)
         refresh_core_version
@@ -730,7 +852,11 @@ create() {
             is_server_config_json=$is_migrated_json
         fi
         write_json_file "$is_config_json" "$is_server_config_json" || { err "写入 config.json 失败, 原配置未改动."; return 1; }
-        [[ ! $is_no_restart ]] && manage restart
+        if [[ ! $is_no_restart ]]; then
+            manage restart
+            return $?
+        fi
+        return 0
         ;;
     esac
 }
@@ -790,6 +916,10 @@ change() {
         esac
     fi
     [[ $is_try_change ]] && { unset is_change is_dont_show_info; return; }
+    # full/new 的参数由 add 校验个数, key 用到 $4, 其余更改类型多余参数警告
+    if [[ $4 && $is_change_id != 'full' && $is_change_id != '0' && $is_change_id != '9' ]]; then
+        warn "多余参数已忽略: ${*:4}"
+    fi
     [[ $is_dont_auto_exit ]] && {
         get info "$1"
     } || {
@@ -832,7 +962,7 @@ change() {
             must_test port "$is_new_port" "请输入正确的端口, 可选(1-65535)"
             # 443 例外: host 节点改的是 Caddy https 端口, 443 本来就被 Caddy 监听;
             # 非 host 节点改回自己现在的端口也不算占用. 其余情况查监听+已有配置.
-            if [[ $(is_test port_used $is_new_port) ]] && ! [[ $is_new_port == 443 && $is_caddy && $host ]] && ! [[ ! $host && $is_new_port == "$port" ]]; then
+            if [[ $(is_test port_used $is_new_port) ]] && ! [[ $is_new_port == "$is_default_https_port" && $is_caddy && $host ]] && ! [[ ! $host && $is_new_port == "$port" ]]; then
                 err "无法使用 ($is_new_port) 端口"
             fi
         fi
@@ -853,6 +983,7 @@ change() {
         is_new_host=$3
         [[ ! $host ]] && err "($is_config_file) 不支持更改域名."
         [[ ! $is_new_host ]] && ask string is_new_host "请输入新域名:"
+        is_new_host=${is_new_host,,}
         is_valid_host "$is_new_host" || err "域名格式不正确: $is_new_host"
         old_host=$host
         add "$net" "$is_new_host"
@@ -901,6 +1032,7 @@ change() {
         is_new_door_addr=$3
         [[ $net != 'direct' ]] && err "($is_config_file) 不支持更改目标地址."
         [[ ! $is_new_door_addr ]] && ask string is_new_door_addr "请输入新的目标地址:"
+        is_valid_addr "$is_new_door_addr" || err "目标地址格式不正确: $is_new_door_addr"
         door_addr=$is_new_door_addr
         add "$net"
         ;;
@@ -966,6 +1098,8 @@ change() {
         [[ ! $is_reality ]] && err "($is_config_file) 不支持更改 serverName."
         [[ $is_auto ]] && is_new_servername=$is_random_servername
         [[ ! $is_new_servername ]] && ask string is_new_servername "请输入新的 serverName:"
+        is_new_servername=${is_new_servername,,}
+        is_valid_host "$is_new_servername" || err "serverName 格式不正确: $is_new_servername"
         is_servername=$is_new_servername
         [[ $(grep -i "^github.com$" <<<$is_servername) ]] && {
             err "墙啦"
@@ -980,12 +1114,13 @@ change() {
         [[ ! -f $is_caddy_conf/${host}.conf.add ]] && err "无法配置伪装网站."
         [[ ! $is_new_proxy_site ]] && ask string is_new_proxy_site "请输入新的伪装网站 (例如 example.com):"
         proxy_site=$(sed 's#^.*//##;s#/$##' <<<"$is_new_proxy_site")
+        proxy_site=${proxy_site,,}
         is_valid_host "$proxy_site" || err "伪装网站域名格式不正确: $proxy_site"
         [[ $(grep -i "^github.com$" <<<$proxy_site) ]] && {
             err "墙啦"
         } || {
             load caddy.sh
-            caddy_config proxy
+            caddy_config proxy || err "伪装网站配置失败, 原配置未改动."
             manage restart caddy
         }
         msg "\n已更新伪装网站为: $(_green $proxy_site) \n"
@@ -1017,7 +1152,7 @@ del() {
     fi
     if [[ $is_main_start && ! $is_no_del_msg ]]; then
         msg "\n是否删除配置文件?: $is_config_file"
-        pause
+        pause || { unset is_dont_get_ip; return 1; }
     fi
     case $is_config_file in */*)
         err "配置文件名不正确: $is_config_file"
@@ -1074,9 +1209,12 @@ del() {
 uninstall() {
     if [[ $is_caddy ]]; then
         is_tmp_list=("卸载 $is_core_name" "卸载 ${is_core_name} & Caddy")
+        is_allow_back=1
         ask list is_do_uninstall
+        [[ $REPLY == '0' ]] && return 1
     else
-        ask string y "是否卸载 ${is_core_name}? [y]:"
+        msg "\n是否卸载 ${is_core_name}? 输入 y 确认, 输入其他取消."
+        pause strict || return 1
     fi
     manage stop &>/dev/null
     manage disable &>/dev/null
@@ -1281,6 +1419,7 @@ add() {
         is_use_uuid=$3
         [[ ${is_new_protocol,,} == 'tuic' ]] && is_use_domain=$4
         is_add_opts="[port] [uuid]"
+        [[ ${is_new_protocol,,} == 'tuic' ]] && is_add_opts="[port] [uuid] [domain]"
         ;;
     trojan* | hysteria*)
         is_use_port=$2
@@ -1326,6 +1465,12 @@ add() {
         is_add_opts="[port] [username] [password]"
         ;;
     esac
+    # 多余参数直接报错: 多半是参数顺序写错, 静默忽略会建出与预期不同的节点
+    is_add_opts_arr=($is_add_opts)
+    if [[ $# -gt $((${#is_add_opts_arr[@]} + 1)) ]]; then
+        err "参数过多, 请使用: $is_sh_name add ${1:-$is_new_protocol} $is_add_opts"
+    fi
+    unset is_add_opts_arr
     [[ $1 && ! $is_change ]] && {
         msg "\n使用协议: $is_new_protocol"
         is_err_tips="\n\n请使用: $(_green $is_sh_name add $1 $is_add_opts) 来添加 $is_new_protocol 配置"
@@ -1389,9 +1534,16 @@ add() {
             ss_method=$is_tmp_use_type
         fi
         [[ $is_use_pass ]] && ss_password=$is_use_pass && password=$is_use_pass
-        [[ $is_use_host ]] && host=$is_use_host
-        [[ $is_use_door_addr ]] && door_addr=$is_use_door_addr
-        [[ $is_use_servername ]] && is_servername=$is_use_servername
+        [[ $is_use_host ]] && host=${is_use_host,,}
+        if [[ $is_use_door_addr ]]; then
+            is_valid_addr "$is_use_door_addr" || err "($is_use_door_addr) 不是一个有效的目标地址. $is_err_tips"
+            door_addr=$is_use_door_addr
+        fi
+        if [[ $is_use_servername ]]; then
+            is_use_servername=${is_use_servername,,}
+            is_valid_host "$is_use_servername" || err "($is_use_servername) 不是一个有效的 SNI (serverName). $is_err_tips"
+            is_servername=$is_use_servername
+        fi
         [[ $is_use_socks_user ]] && is_socks_user=$is_use_socks_user
         [[ $is_use_socks_pass ]] && is_socks_pass=$is_use_socks_pass
         [[ $is_use_snell_ver ]] && is_ver=$is_use_snell_ver
@@ -1399,10 +1551,10 @@ add() {
         [[ $is_use_handshake ]] && is_handshake=$is_use_handshake
 
 
-        [[ ${is_new_protocol,,} == 'snell' && $is_ver && ! $(egrep -o '^[56]$' <<<"$is_ver") ]] && {
+        [[ ${is_new_protocol,,} == 'snell' && $is_ver && ! $(grep -E -o '^[56]$' <<<"$is_ver") ]] && {
             err "($is_ver) 不是一个可用的 Snell 版本, 可选: 5 或 6. $is_err_tips"
         }
-        [[ ${is_new_protocol,,} == 'shadowtls' && $is_ver && ! $(egrep -o '^[123]$' <<<"$is_ver") ]] && {
+        [[ ${is_new_protocol,,} == 'shadowtls' && $is_ver && ! $(grep -E -o '^[123]$' <<<"$is_ver") ]] && {
             err "($is_ver) 不是一个可用的 ShadowTLS 版本, 可选: 1, 2 或 3. $is_err_tips"
         }
     fi
@@ -1420,9 +1572,16 @@ add() {
         [[ $is_no_auto_tls ]] && {
             err "no-auto-tls 模式下不会自动申请证书, 请去掉参数 ($is_use_domain)."
         }
+        is_use_domain=${is_use_domain,,}
         is_valid_host "$is_use_domain" || {
             err "($is_use_domain) 不是一个有效的域名. $is_err_tips"
         }
+        # 同域名已有其他节点时拒绝: 共用一个 Caddy 站点, 后加的会覆盖先加的
+        if [[ ! $is_fix_all ]]; then
+            is_host_used_by=$(host_used_by_other "$is_use_domain")
+            [[ $is_host_used_by ]] && err "域名 ($is_use_domain) 已被节点 ($is_host_used_by) 使用, 同域名不能添加多个 TLS 节点, 请换域名或先删除旧节点."
+            unset is_host_used_by
+        fi
         get cert "$is_use_domain"
     }
     [[ $host ]] && ! is_valid_host "$host" && err "域名格式不正确: $host"
@@ -1436,18 +1595,24 @@ add() {
                 warn "端口 (80 或 443) 已经被占用, 你也可以考虑使用 no-auto-tls"
                 msg "\n Caddy 将使用非标准端口 HTTP:$is_http_port HTTPS:$is_https_port, 但 Let's Encrypt 的 HTTP/TLS-ALPN 验证需要公网能访问 80/443, 非标准端口下证书很可能申请不到, 节点可能无法使用 (该域名已有 Caddy 证书时除外).\n"
                 msg "建议先释放 80/443, 或改用 no-auto-tls 自备证书. 请确定是否继续???"
-                pause
+                pause || return 1
                 is_default_http_port=$is_http_port
                 is_default_https_port=$is_https_port
             }
             is_install_caddy=1
         fi
-        [[ ! $host ]] && ask string host "请输入域名:"
+        [[ ! $host ]] && ask string host "请输入域名:" && host=${host,,}
         is_valid_host "$host" || err "域名格式不正确: $host"
-        # 同协议同域名节点已存在时提前拒绝, 不等装完 Caddy/测完解析才在写入时报错
-        if [[ ! $is_change && ! $is_gen && -f $is_conf_dir/$is_new_protocol-$host.json ]]; then
-            err "同名配置 ($is_new_protocol-$host.json) 已存在, 拒绝覆盖. 如需修改请用更改/fix, 如需重建请先删除旧配置."
-            return 1
+        # 同域名已有其他节点时提前拒绝 (不等装完 Caddy/测完解析): 不同 TLS 协议
+        # 共用 $host.conf 站点文件, 后加的会覆盖先加的反代配置.
+        # fix-all 修既有节点不拦 (自己那个文件已排除, 既有冲突靠汇报人工处理).
+        if [[ ! $is_gen && ! $is_fix_all && ! $is_no_auto_tls ]]; then
+            is_host_used_by=$(host_used_by_other "$host")
+            if [[ $is_host_used_by ]]; then
+                err "域名 ($host) 已被节点 ($is_host_used_by) 使用, 同域名不能添加多个 TLS 节点, 请换域名或先删除旧节点."
+                return 1
+            fi
+            unset is_host_used_by
         fi
         get host-test
     else
@@ -1467,17 +1632,19 @@ add() {
                 ;;
             snell)
                 [[ ! $password ]] && ask string password "请设置 PSK:"
-                [[ ! $is_ver ]] && {
+                while [[ $is_ver != 5 && $is_ver != 6 ]]; do
+                    [[ $is_ver ]] && msg "$is_err Snell 版本只能是 5 或 6, 请重新输入."
                     is_default_arg=5
                     ask string is_ver "请选择 Snell 版本 (5 或 6, 默认 [5]):"
-                }
+                done
                 ;;
             shadowtls)
                 [[ ! $password ]] && ask string password "请设置密码:"
-                [[ ! $is_ver ]] && {
+                while [[ $is_ver != 1 && $is_ver != 2 && $is_ver != 3 ]]; do
+                    [[ $is_ver ]] && msg "$is_err ShadowTLS 版本只能是 1, 2 或 3, 请重新输入."
                     is_default_arg=3
                     ask string is_ver "请选择 ShadowTLS 版本 (1, 2 或 3, 默认 [3]):"
-                }
+                done
                 [[ ! $is_handshake ]] && {
                     is_default_arg=$is_random_servername
                     ask string is_handshake "请输入握手域名 (默认 [$is_random_servername]):"
@@ -1496,6 +1663,7 @@ add() {
     fi
     if [[ $is_new_protocol == 'Direct' ]]; then
         [[ ! $door_addr ]] && ask string door_addr "请输入目标地址:"
+        is_valid_addr "$door_addr" || err "目标地址格式不正确: $door_addr"
         [[ ! $door_port ]] && ask string door_port "请输入目标端口:"
     fi
     if [[ $(grep 2022 <<<$ss_method) && -x $is_core_bin ]]; then
@@ -1522,6 +1690,7 @@ add() {
     info
 }
 add_relay() {
+    [[ $5 ]] && warn "多余参数已忽略: ${*:5}"
     # 先清上一轮状态: 否则会把中转加到上次查看/删除的节点上
     reset_node_state
     if [[ $1 ]]; then
@@ -1644,7 +1813,8 @@ add_relay() {
             ask string relay_server_password "请设置落地密码/UUID (直接回车使用: $relay_password):"
         fi
     fi
-    # 参数传入的落地端口没走 ask 校验, 这里统一验, 避免写出无效端口配置
+    # 参数传入的落地地址/端口没走 ask 校验, 这里统一验, 避免写出无效配置
+    is_valid_addr "$relay_server" || err "($relay_server) 不是一个有效的落地服务器地址."
     must_test port "$relay_port" "($relay_port) 不是一个有效的中转监听端口."
     must_test port "$relay_server_port" "($relay_server_port) 不是一个有效的落地端口."
     # 中继密码/地址先经 jq --arg 转义成 JSON 字符串，再拼进配置，避免含 " 搞坏 JSON
@@ -1718,13 +1888,15 @@ add_relay() {
         info "$is_config_name"
         msg "\n$(_green 已添加中转节点: $is_config_name)\n"
     fi
+    msg "中转协议 (protocol): $relay_protocol"
+    [[ $relay_method ]] && msg "中转加密方式 (encryption): $relay_method"
     msg "落地地址 (remote addr): $relay_server"
     msg "落地端口 (remote port): $relay_server_port"
     msg "落地密码 (password): $relay_server_password"
     msg "客户端连接地址: 本机 IP + 中转端口 $relay_port"
 }
 get_cert() {
-        is_cert_domain=$1
+        is_cert_domain=${1,,}
         [[ ! $is_cert_domain ]] && err "请指定证书域名, 例如: $is_sh_name cert example.com"
         [[ ! $(grep -E '^[a-zA-Z0-9]([a-zA-Z0-9_.-]*[a-zA-Z0-9])?\.[a-zA-Z]{2,}$' <<<"$is_cert_domain") ]] && {
             err "($is_cert_domain) 不是一个有效的域名."
@@ -1784,10 +1956,9 @@ get_cert() {
 }
 get_client_json() {
         is_client_id_json=
-        is_stream=
         is_client_type=${is_protocol,,}
         local is_insecure_bool=true is_reality_bool=false is_client_snell_ver=4
-        if [[ $is_tls_cer == $is_caddy_data/* ]] || [[ $is_caddy && $host && ! $is_no_auto_tls && $(grep -E '^(ws|h2|http|httpupgrade)$' <<<$net_type) ]]; then
+        if cert_is_trusted || [[ $is_caddy && $host && ! $is_no_auto_tls && $(grep -E '^(ws|h2|http|httpupgrade)$' <<<$net_type) ]]; then
             is_insecure_bool=false
         fi
         [[ $is_reality ]] && is_reality_bool=true
@@ -1857,7 +2028,7 @@ get_install_caddy() {
 get_reinstall() {
         is_install_sh=$(cat $is_sh_dir/install.sh)
         [[ $? != 0 || ! $is_install_sh ]] && err "无法读取 install.sh, 取消重装."
-        uninstall
+        uninstall || return 1
         bash <<<$is_install_sh
 }
 get_test_run() {
@@ -1969,7 +2140,7 @@ get_info() {
             is_socks_pass=$password
             is_config_name=$is_config_file
             if [[ $is_caddy && $host && -f $is_caddy_conf/$host.conf ]]; then
-                is_tmp_https_port=$(egrep -o "$host:[1-9][0-9]?+" "$is_caddy_conf/$host.conf" | sed s/.*://)
+                is_tmp_https_port=$(grep -E -o "$host:[1-9][0-9]?+" "$is_caddy_conf/$host.conf" | sed s/.*://)
             fi
             if [[ $is_protocol == 'shadowtls' ]]; then
                 is_stls_detour=$(jq -r '.inbounds[0].detour // empty' <<<"$is_json_str")
@@ -2365,7 +2536,6 @@ info_transport() {
                 is_insecure=1
                 is_info_show+=(8 9 20)
                 is_info_str+=(tls h3 true)
-                is_quic_add=",tls:\"tls\",alpn:\"h3\""
             }
             if [[ $is_protocol == 'vmess' ]]; then
                 is_vmess_url=$(jq -cn --arg ps "AiMi-${is_info_net}-$is_addr" --arg add "$is_addr" --arg port "$port" --arg id "$uuid" --arg net "$is_info_net" --arg type "$is_type" '{v:"2",ps:$ps,add:$add,port:$port,id:$id,aid:"0",net:$net,type:$type} + (if $net == "quic" then {tls:"tls",alpn:"h3"} else {} end)')
@@ -2481,12 +2651,6 @@ info_anytls() {
             is_url=${is_url/&insecure=1/}
         }
 }
-info_mixed() {
-        is_can_change=(0 1 12 4)
-        is_info_show=(0 1 2 19 10)
-        is_info_str=("$is_protocol" "$is_addr" "$port" "$is_socks_user" "$is_socks_pass")
-        is_url="socks://$(printf %s "${is_socks_user}:${is_socks_pass}" | base64 -w 0 | tr '+/' '-_' | tr -d '=')@$(url_addr "$is_addr"):${port}#AiMi-$net-${is_addr}"
-}
 info_snell() {
         is_can_change=(0 1 4)
         is_info_show=(0 1 2 22 10)
@@ -2524,13 +2688,13 @@ info_naive() {
 }
 info() {
     # 先清上一个节点的展示状态, 否则无 URL 的协议会显示上一个节点的链接
-    unset is_url is_insecure is_no_url_tips is_naive_tips is_quic_add is_tcp_http is_flow is_can_change is_info_show is_info_str is_vmess_url
+    unset is_url is_insecure is_no_url_tips is_naive_tips is_tcp_http is_flow is_can_change is_info_show is_info_str is_vmess_url
     # 带参数时强制加载该文件; 无参数时用刚添加节点的当前状态
     if [[ $1 || ! $is_protocol ]]; then
         get info "$1"
     fi
     is_trusted_cert=
-    [[ $is_tls_cer == $is_caddy_data/* ]] && is_trusted_cert=1
+    cert_is_trusted && is_trusted_cert=1
     is_color=44
     case $net in
     ws | tcp | h2 | quic | http*)
@@ -2554,14 +2718,11 @@ info() {
     direct)
         info_direct
         ;;
-    socks)
+    socks | mixed)
         info_socks
         ;;
     anytls)
         info_anytls
-        ;;
-    mixed)
-        info_mixed
         ;;
     snell)
         info_snell
@@ -2587,9 +2748,13 @@ info() {
     is_relay_server=$(jq -r '[.outbounds[]? | select((.tag // "") | startswith("relay-"))][0].server // empty' "$is_conf_dir/$is_config_name" 2>/dev/null)
     if [[ $is_relay_server ]]; then
         is_relay_server_port=$(jq -r '[.outbounds[]? | select((.tag // "") | startswith("relay-"))][0].server_port' "$is_conf_dir/$is_config_name")
-        is_relay_server_password=$(jq -r '[.outbounds[]? | select((.tag // "") | startswith("relay-"))][0].password' "$is_conf_dir/$is_config_name")
+        is_relay_server_password=$(jq -r '[.outbounds[]? | select((.tag // "") | startswith("relay-"))][0] | .password // .uuid // empty' "$is_conf_dir/$is_config_name")
+        is_relay_type=$(jq -r '[.outbounds[]? | select((.tag // "") | startswith("relay-"))][0].type // empty' "$is_conf_dir/$is_config_name")
+        is_relay_method=$(jq -r '[.outbounds[]? | select((.tag // "") | startswith("relay-"))][0].method // empty' "$is_conf_dir/$is_config_name")
         msg "------------- 中转 (Relay) -------------"
-        for v in "13:$is_relay_server" "14:$is_relay_server_port" "10:$is_relay_server_password"; do
+        is_relay_show=("0:$is_relay_type" "13:$is_relay_server" "14:$is_relay_server_port" "10:$is_relay_server_password")
+        [[ $is_relay_method ]] && is_relay_show+=("11:$is_relay_method")
+        for v in "${is_relay_show[@]}"; do
             idx=${v%%:*}
             val=${v#*:}
             a=${info_list[$idx]}
@@ -2600,7 +2765,7 @@ info() {
             fi
             msg "$a $tt= \e[${is_color}m$val\e[0m"
         done
-        unset is_relay_server is_relay_server_port is_relay_server_password
+        unset is_relay_server is_relay_server_port is_relay_server_password is_relay_type is_relay_method is_relay_show
     fi
     if [[ $is_new_install ]]; then
         warn "首次安装自己看着办"
@@ -2614,11 +2779,11 @@ info() {
         }
     fi
     [[ $is_no_url_tips ]] && warn "$is_no_url_tips"
-    if [[ -f $is_tls_cer && $is_tls_cer == $is_caddy_data/* ]]; then
+    if [[ $is_trusted_cert && -f $is_tls_cer ]]; then
         is_tmp_cert_end=$(openssl x509 -in "$is_tls_cer" -noout -enddate 2>/dev/null | sed 's/notAfter=//')
         msg "证书 (certificate) \t= $(_green 受信任) $is_tls_cer${is_tmp_cert_end:+ (到期: $is_tmp_cert_end)}"
     fi
-    [[ $is_naive_tips && $is_tls_cer != $is_caddy_data/* ]] && {
+    [[ $is_naive_tips && ! $is_trusted_cert ]] && {
         warn "Naive 需要受信任的证书, 当前只有自签名证书 ($is_tls_cer).\n\n可在添加时附带域名自动申请 (Caddy), 例如:\n  $is_sh_name add naive [port] [username] [password] [domain]"
     }
     if [[ $is_no_auto_tls ]]; then
@@ -2672,7 +2837,10 @@ update() {
         err "无法识别 ($1), 请使用: $is_sh_name update [core | sh | caddy] [ver]"
         ;;
     esac
-    [[ $2 ]] && is_new_ver=v${2#v}
+    if [[ $2 ]]; then
+        is_new_ver=v${2#v}
+        [[ $is_new_ver =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || err "版本号格式不正确: $2, 例如: v1.13.0"
+    fi
     [[ $is_run_ver == $is_new_ver ]] && {
         msg "\n自定义版本和当前 $is_show_name 版本一样, 无需更新.\n"
         return
@@ -2718,7 +2886,7 @@ update() {
         [[ ! $is_run_fail ]] && manage restart $is_update_name
         # 取实际装上的版本（不是目标版本号）
         if [[ $is_update_name == 'core' ]]; then
-            is_actual_ver=v$($is_core_bin version 2>/dev/null | head -n1 | egrep -o '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1)
+            is_actual_ver=v$($is_core_bin version 2>/dev/null | head -n1 | grep -E -o '[0-9]+\.[0-9]+\.[0-9]+[^ ]*' | head -n1)
         else
             is_actual_ver=$($is_caddy_bin version 2>/dev/null | head -n1 | cut -d " " -f1)
         fi
@@ -2739,13 +2907,18 @@ is_main_menu() {
             is_caddy=1
         fi
         if [[ $is_caddy && -f $is_caddyfile ]]; then
-            is_tmp_http_port=$(egrep '^ {2,}http_port|^http_port' "$is_caddyfile" | egrep -o '[0-9]+' | head -n1)
-            is_tmp_https_port=$(egrep '^ {2,}https_port|^https_port' "$is_caddyfile" | egrep -o '[0-9]+' | head -n1)
+            is_tmp_http_port=$(grep -E '^ {2,}http_port|^http_port' "$is_caddyfile" | grep -E -o '[0-9]+' | head -n1)
+            is_tmp_https_port=$(grep -E '^ {2,}https_port|^https_port' "$is_caddyfile" | grep -E -o '[0-9]+' | head -n1)
             [[ $is_tmp_http_port ]] && is_default_http_port=$is_tmp_http_port
             [[ $is_tmp_https_port ]] && is_default_https_port=$is_tmp_https_port
             unset is_tmp_http_port is_tmp_https_port
         fi
         refresh_core_version
+        # 脚本/Caddy 在子shell里更新后父shell版本号是旧的, 每轮刷新
+        is_tmp_sh_ver=$(grep -o 'is_sh_ver=[^ ]*' $is_sh_dir/$is_sh_name.sh 2>/dev/null | head -n1 | cut -d= -f2)
+        [[ $is_tmp_sh_ver ]] && is_sh_ver=$is_tmp_sh_ver
+        unset is_tmp_sh_ver
+        [[ $is_caddy && -x $is_caddy_bin ]] && is_caddy_ver=$($is_caddy_bin version 2>/dev/null | head -n1 | cut -d " " -f1)
         refresh_status
         msg "\n------------- $is_sh_name script $is_sh_ver by $author -------------"
         msg "$is_core_name $is_core_ver: $is_core_status"
@@ -2773,24 +2946,26 @@ is_main_menu() {
             ( del )
             ;;
         6)
+            is_allow_back=1
             ask list is_do_manage "启动 停止 重启"
-            ( manage "$REPLY" ) && msg "\n管理状态执行: $(_green $is_do_manage)\n"
+            [[ $REPLY != '0' ]] && ( manage "$REPLY" ) && msg "\n管理状态执行: $(_green $is_do_manage)\n"
             ;;
         7)
             is_tmp_list=("更新$is_core_name" "更新脚本")
             [[ $is_caddy ]] && is_tmp_list+=("更新Caddy")
+            is_allow_back=1
             ask list is_do_update null "\n请选择更新:\n"
-            ( update "$REPLY" )
+            [[ $REPLY != '0' ]] && ( update "$REPLY" )
             ;;
         8)
-            uninstall
-            exit
+            uninstall && exit
             ;;
         9)
             msg
             ( load help.sh; show_help )
             ;;
         10)
+            is_allow_back=1
             ask list is_do_other "启用BBR 查看日志 测试运行 重装脚本 设置DNS"
             case $REPLY in
             1)
@@ -2803,8 +2978,7 @@ is_main_menu() {
                 ( get test-run )
                 ;;
             4)
-                get reinstall
-                exit
+                get reinstall && exit
                 ;;
             5)
                 ( load dns.sh; dns_set )
@@ -2822,6 +2996,12 @@ main() {
     case $1 in
     h | help | --help | v | ver | version | s | status | ip | gen | ssss | ss2022 | pbk | generate | check | format | completion) ;;
     *) [[ $EUID -ne 0 ]] && err "请使用 root 运行: sudo $is_sh_name ${1:-main}" ;;
+    esac
+    # 写操作加互斥锁 (含菜单与快捷更改命令), 只读命令 (info/url/status/help/gen 等) 不锁
+    case $1 in
+    main | a | add | no-auto-tls | relay | c | config | change | d | del | rm | dd | ddel | fix | fix-all | cert | fix-config.json | fix-caddyfile | u | up | update | U | update.sh | un | uninstall | dns | bbr | start | stop | r | restart | t | test | reinstall | full | new | port | host | path | pass | passwd | password | id | uuid | ssm | method | ss-method | ss_method | dda | door-addr | door_addr | ddp | door-port | door_port | key | publickey | privatekey | sni | servername | servernames | web | proxy-site | user | username)
+        acquire_lock
+        ;;
     esac
     case $1 in
     a | add | gen | no-auto-tls)
@@ -2853,12 +3033,15 @@ main() {
         change "${@:2}"
         ;;
     cert)
+        [[ $3 ]] && warn "多余参数已忽略: ${*:3}"
         get cert "$2"
         ;;
     client)
+        [[ $3 ]] && warn "多余参数已忽略: ${*:3}"
         create client "$2"
         ;;
     d | del | rm)
+        [[ $3 ]] && warn "多余参数已忽略: ${*:3} (删多个请用 ddel)"
         del "$2"
         ;;
     dd | ddel | fix | fix-all)
@@ -2875,6 +3058,12 @@ main() {
             is_no_restart=1
             msg
             readarray -d '' -t is_fix_list < <(find "$is_conf_dir" -maxdepth 1 -type f -name '*.json' ! -name '*dynamic-port-*-link*' -printf '%f\0')
+            # 公网 IP 只查一次, 子shell 继承 $ip, 不再每节点重查;
+            # 查不到不拦 fix-all (子shell 里会按原逻辑再试)
+            if [[ ! $ip && ${#is_fix_list[@]} -gt 0 ]]; then
+                ip=$( (get_ip >/dev/null 2>&1; printf %s "$ip") )
+                [[ ! $ip ]] && unset ip
+            fi
             is_fix_ok=0
             is_fix_fail=0
             for v in "${is_fix_list[@]}"; do
@@ -2914,7 +3103,11 @@ main() {
         # ddel 一个都没删掉就不重启服务, 也不能报成功
         if [[ $1 == 'fix-all' || ${is_ddel_ok:-0} -gt 0 ]]; then
             manage restart
-            [[ $is_del_host || $is_ddel_caddy ]] && manage restart caddy
+            # fix-all 期间 is_no_restart=1, Caddy 站点文件改了但没重启,
+            # 结束时有站点配置就重启 Caddy 加载新站点
+            if [[ $is_del_host || $is_ddel_caddy ]] || { [[ $1 == 'fix-all' && ${is_fix_ok:-0} -gt 0 && $is_caddy ]] && ls "$is_caddy_conf"/*.conf >/dev/null 2>&1; }; then
+                manage restart caddy
+            fi
         fi
         [[ ${is_fix_fail:-0} -gt 0 || ${is_ddel_fail:-0} -gt 0 ]] && return 1
         return 0
@@ -2942,6 +3135,7 @@ main() {
         fi
         ;;
     i | info)
+        [[ $3 ]] && warn "多余参数已忽略: ${*:3}"
         info "$2"
         ;;
     ip)
@@ -2958,6 +3152,7 @@ main() {
         uninstall
         ;;
     u | up | update | U | update.sh)
+        [[ $4 ]] && warn "多余参数已忽略: ${*:4}"
         is_update_name=$2
         is_update_ver=$3
         [[ ! $is_update_name ]] && is_update_name=core

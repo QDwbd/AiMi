@@ -20,13 +20,8 @@ _open_bbr() {
 		return 1
 	fi
 	# 持久配置写 /etc/sysctl.d/99-zz-aimi-bbr.conf (排序在 99-sysctl.conf 之后,
-	# 不会被 sysctl.d 其他文件覆盖); 同时清掉 /etc/sysctl.conf 里的同名行避免冲突
-	if [[ -f /etc/sysctl.conf ]]; then
-		sed -i '/net.ipv4.tcp_congestion_control/d; /net.core.default_qdisc/d' /etc/sysctl.conf || {
-			_red "BBR 已运行时生效, 但清理 /etc/sysctl.conf 失败, 重启后可能失效."
-			return 1
-		}
-	fi
+	# 不会被 sysctl.d 其他文件覆盖); 先写新配置成功, 再清 /etc/sysctl.conf 里的
+	# 同名行避免冲突, 写失败时旧配置原样保留
 	mkdir -p /etc/sysctl.d || {
 		_red "BBR 已运行时生效, 但创建 /etc/sysctl.d 失败, 重启后会失效."
 		return 1
@@ -38,10 +33,12 @@ _open_bbr() {
 		_red "BBR 已运行时生效, 但写入 /etc/sysctl.d/99-zz-aimi-bbr.conf 失败, 重启后会失效."
 		return 1
 	}
-	# 写完再验证一次运行时状态，确认配置与生效一致才报成功
-	if [[ $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) != bbr || $(sysctl -n net.core.default_qdisc 2>/dev/null) != fq ]]; then
-		_red "启用 BBR 优化失败: 写入配置后运行时状态不一致."
-		return 1
+	if [[ -f /etc/sysctl.conf ]]; then
+		# 只删真正的配置行 (行首锚点, 注释行不动); --follow-symlinks 保住软链本身
+		sed -i --follow-symlinks '/^[[:space:]]*-\?net\.ipv4\.tcp_congestion_control[[:space:]]*=/d; /^[[:space:]]*-\?net\.core\.default_qdisc[[:space:]]*=/d' /etc/sysctl.conf || {
+			_red "BBR 已运行时生效, 但清理 /etc/sysctl.conf 失败, 重启后可能失效."
+			return 1
+		}
 	fi
 	echo
 	_green "..已经启用 BBR 优化...."

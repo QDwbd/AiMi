@@ -17,6 +17,18 @@ AiMi 是一个 [sing-box](https://sing-box.sagernet.org/) 一站式管理脚本�
 - 项目地址：https://github.com/QDwbd/AiMi
 - 反馈问题：https://github.com/QDwbd/AiMi/issues
 
+## 目录
+
+- [1. 项目简介](#1-项目简介)
+- [2. 安装](#2-安装)
+- [3. 快速上手](#3-快速上手)
+- [4. 命令详解](#4-命令详解)
+- [5. 节点命名规则](#5-节点命名规则)
+- [6. 配置文件位置](#6-配置文件位置)
+- [7. 常见问题](#7-常见问题)
+- [8. 卸载](#8-卸载)
+- [9. 备份恢复与安全说明](#9-备份恢复与安全说明)
+
 ## 1. 项目简介
 
 AiMi 围绕 sing-box 核心提供完整的节点管理能力，支持 25 种协议：
@@ -51,11 +63,28 @@ AiMi 围绕 sing-box 核心提供完整的节点管理能力，支持 25 种协�
 
 另有 Direct 入站转发（`AiMi add direct [port] [remote_addr] [remote_port]`，不在上面 25 种协议列表里）。除此之外还支持：中转节点、TLS 节点自动配 [Caddy](https://caddyserver.com/) 反代并申请受信任证书、DNS 设置、核心 / 脚本 / Caddy 更新、日志查看、BBR 优化。
 
+### 协议参数速查
+
+| 类别 | add 参数顺序 | 说明 |
+| --- | --- | --- |
+| `*TLS`（WS/H2/HTTPUpgrade） | `[host] [uuid/密码] [/path]` | 配 Caddy 反代，host 必填 |
+| trojan / hy2 / anytls | `[port] [pass] [domain]` | domain 可选，给了申请受信任证书 |
+| tuic | `[port] [uuid] [domain]` | 同上 |
+| reality / rh2 | `[port] [uuid] [sni]` | 无需域名证书 |
+| ss | `[port] [password] [method]` | 2022 方法密码有格式要求 |
+| socks / mixed | `[port] [username] [password]` | |
+| naive | `[port] [username] [password] [domain]` | domain 必须 |
+| snell | `[port] [psk] [version]` | 版本 5/6，需核心 >= 1.14 |
+| shadowtls | `[port] [pass] [ver] [shake]` | 版本 1/2/3 |
+| direct | `[port] [remote_addr] [remote_port]` | 无分享链接、不支持 client |
+
+参数写 `auto` 表示自动生成；不写参数会逐项询问。
+
 ## 2. 安装
 
 ### 2.1 环境要求
 
-- 必须用 root 用户执行安装。
+- 必须用 root 用户执行安装；日常管理命令（add/change/del/update/uninstall 等）也要 root，只读命令（help/version/status/info/url）可非 root。
 - 系统：Ubuntu / Debian（apt-get）或 CentOS（yum），且有 systemctl。
 - 架构：64 位，amd64（x86_64）或 arm64（aarch64 / armv8）。
 - 安装过程需要联网，从 GitHub 下载 sing-box、脚本和 jq。
@@ -257,7 +286,7 @@ AiMi relay 落地地址 落地端口 落地密码              # 首参不是已
 
 独立中转节点的配置文件名是 `协议-Relay-端口.json`，例如 `Trojan-Relay-8443.json`；给已有节点加中转不改文件名，中转出站写进该节点自己的配置文件。已有节点协议不是上面四种时，中转协议默认用 Hysteria2。
 
-> 注意：中转的落地地址/端口/密码没有 `change` 改项，如需修改请删除后重新添加；节点入站参数仍可 `change`，中转出站会被保留。
+> 注意：中转的落地地址/端口/密码没有 `change` 改项；要改落地参数，对该节点重新运行 `AiMi relay 节点名 新落地地址 新端口 新密码` 即可替换旧中转，不用删节点。节点入站参数仍可 `change`，中转出站会被保留。
 
 **`c, change [name] [option] [args... | auto]` —— 更改配置**
 
@@ -476,7 +505,7 @@ AiMi reinstall
 
 | 命令 | 说明 | 例子 |
 | --- | --- | --- |
-| `bbr` | 启用 BBR 优化。要求内核版本 4.9+ 或 5.x+；先检查内核是否支持 BBR，运行时用 `sysctl -w` 设为 bbr + fq 并校验生效，再写 `/etc/sysctl.conf` 持久化 | `AiMi bbr` |
+| `bbr` | 启用 BBR 优化。要求内核版本 4.9+ 或 5.x+；先检查内核是否支持 BBR，运行时用 `sysctl -w` 设为 bbr + fq 并校验生效，再写 `/etc/sysctl.d/99-zz-aimi-bbr.conf` 持久化 | `AiMi bbr` |
 | `bin [...]` | 直接运行 sing-box 命令 | `AiMi bin help`、`AiMi bin check -c /etc/sing-box/config.json` |
 | `check` / `format` / `generate` / `merge` / `rule-set` / `run` / `tools` | 透传同名 sing-box 自带命令（其余 sing-box 命令用 `AiMi bin ...`） | `AiMi generate uuid`、`AiMi generate reality-keypair`、`AiMi run` |
 | `h, help` | 显示帮助界面；后面跟命令名可以只查那条的帮助 | `AiMi help`、`AiMi help add`、`AiMi help passwd` |
@@ -588,7 +617,7 @@ AiMi no-auto-tls VLESS-WS-TLS
 
 ### 7.9 中转节点改不了怎么办？
 
-中转的落地地址/端口/密码没有 `change` 改项，改不了；节点入站参数（端口、密码等）仍可 `change`，中转出站会被保留。落地参数要改时，先 `AiMi del 中转节点名` 删掉，再 `AiMi relay` 重新建一个。
+中转的落地地址/端口/密码没有 `change` 改项；落地参数要改时，对该节点重新运行 `AiMi relay 节点名 新落地地址 新端口 新密码` 替换旧中转即可，不用删节点。节点入站参数（端口、密码等）仍可 `change`，中转出站会被保留。
 
 ### 7.10 客户端连不上，先查什么？
 
@@ -622,6 +651,19 @@ AiMi un
 > ```bash
 > cp -r /etc/sing-box/conf /root/
 > ```
+
+## 9. 备份恢复与安全说明
+
+备份：节点配置在 `/etc/sing-box/conf/`，主配置 `/etc/sing-box/config.json`，Caddy 站点在 `/etc/caddy/`。备份这三处即可：
+
+```bash
+cp -r /etc/sing-box/conf /etc/sing-box/config.json /root/backup/
+cp -r /etc/caddy /root/backup/
+```
+
+恢复：装好 AiMi 后把备份文件拷回原位置，执行 `AiMi fix-all` 校验并重启。配置文件含密码/私钥，权限应为 600，备份文件不要公开分享。
+
+安全说明：分享链接和客户端配置含节点凭据，泄露等于节点被他人使用；删节点会一并删除该节点的 `.bak` 备份；自签证书节点客户端需跳过校验，优先给域名走受信任证书；定期 `AiMi update` 更新核心与脚本。
 
 ---
 

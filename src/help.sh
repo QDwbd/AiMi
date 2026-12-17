@@ -17,7 +17,7 @@ show_help() {
             "一般:"
             "   a, add [protocol] [args... | auto]              添加配置 (参数 auto 表示自动生成)"
             "       add *TLS [host] [uuid] [/path]              添加带域名的 TLS 配置 (如 VLESS-WS-TLS, trojan 类密码填 uuid 位)"
-            "       add vmess/tuic [port] [uuid] [domain]       添加 VMess-WS/TCP/HTTP/QUIC 或 TUIC 配置 (domain 仅 tuic)"
+            "       add ws/tuic [port] [uuid] [domain]          添加 VMess-WS 或 TUIC 配置 (domain 仅 tuic; 没有 vmess 别名)"
             "       add trojan/hy2/anytls [port] [pass] [domain]  添加 Trojan/Hysteria2/AnyTLS 配置 (AnyTLS 需核心 >= 1.12.0)"
             "       add reality/rh2 [port] [uuid] [sni]         添加 VLESS-REALITY / VLESS-HTTP2-REALITY 配置"
             "       add ss [port] [password] [method]           添加 Shadowsocks 配置"

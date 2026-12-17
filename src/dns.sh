@@ -31,6 +31,26 @@ dns_alias() {
     esac
 }
 
+# 逗号列表逐项展开别名 (dns set gg,cf); 无点无冒号的裸词不是别名就报错
+dns_expand_list() {
+    local item expanded out=
+    local IFS=','
+    for item in $1; do
+        item=${item// /}
+        [[ ! $item ]] && continue
+        expanded=$(dns_alias "$item")
+        if [[ $expanded ]]; then
+            out+="${out:+,}$expanded"
+        elif [[ $item == *.* || $item == *:* ]]; then
+            out+="${out:+,}$item"
+        else
+            return 1
+        fi
+    done
+    [[ $out ]] || return 1
+    echo "$out"
+}
+
 dns_new_server() {
     local is_dns_addr="$1" is_dns_tag="$2" is_dns_scheme= is_dns_rest is_dns_hostpart
     [[ ${is_dns_addr,,} == 'local' ]] && { jq -cn '{type:"local",tag:"local",prefer_go:true}'; return; }
@@ -177,12 +197,11 @@ dns_set() {
             ;;
         set)
             if [[ $2 ]]; then
-                is_dns_use=$(dns_alias "$2")
-                [[ ! $is_dns_use ]] && is_dns_use="$2"
+                is_dns_use=$(dns_expand_list "$2") || { err "无法识别 DNS 参数: $2"; return 1; }
             else
                 ask string is_dns_use "请输入 DNS: "
-                is_tmp_dns_alias=$(dns_alias "$is_dns_use")
-                [[ $is_tmp_dns_alias ]] && is_dns_use=$is_tmp_dns_alias
+                is_tmp_dns_alias=$(dns_expand_list "$is_dns_use") || { err "无法识别 DNS 参数: $is_dns_use"; return 1; }
+                is_dns_use=$is_tmp_dns_alias
             fi
             ;;
         none)
@@ -198,8 +217,8 @@ dns_set() {
         ask list is_dns_use null "\n请选择 DNS:\n"
         if [[ $is_dns_use == "set" ]]; then
             ask string is_dns_use "请输入 DNS: "
-            is_tmp_dns_alias=$(dns_alias "$is_dns_use")
-            [[ $is_tmp_dns_alias ]] && is_dns_use=$is_tmp_dns_alias
+            is_tmp_dns_alias=$(dns_expand_list "$is_dns_use") || { err "无法识别 DNS 参数: $is_dns_use"; return 1; }
+            is_dns_use=$is_tmp_dns_alias
         fi
     fi
     if [[ $is_dns_use != "none" ]]; then

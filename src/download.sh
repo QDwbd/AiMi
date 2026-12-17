@@ -28,9 +28,9 @@ get_latest_version() {
         return
     fi
     # 完整解析版本号, 包括 v1.12.0-beta.1 这类预发布后缀, 不要截断
-    latest_ver=$(_wget -qO- "$url" | grep tag_name | egrep -o 'v[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?' | head -n1)
+    latest_ver=$(_wget -T 10 -t 1 -qO- "$url" | grep tag_name | grep -E -o 'v[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?' | head -n1)
     if [[ ! $latest_ver && $repo ]]; then
-        latest_ver=$(_wget -qO- "${is_gh_url}/${repo}/releases/latest" | egrep -o 'releases/tag/v[0-9][0-9A-Za-z.-]*' | head -n1 | sed 's|releases/tag/||')
+        latest_ver=$(_wget -T 10 -t 1 -qO- "${is_gh_url}/${repo}/releases/latest" | grep -E -o 'releases/tag/v[0-9][0-9A-Za-z.-]*' | head -n1 | sed 's|releases/tag/||')
     fi
     [[ ! $latest_ver ]] && {
         err "获取 ${name} 最新版本失败."
@@ -68,9 +68,14 @@ download() {
         # 先解压到暂存目录, 成功后才整体换入, 不原地覆盖运行中的核心
         mkdir -p "$tmpdir/new-bin" || err "创建暂存目录失败, 原版本未改动."
         tar zxf "$tmpfile" --strip-components 1 -C "$tmpdir/new-bin" || err "解压 ${name} 失败, 原版本未改动."
-        # 自签证书不在核心包里, 换入前从旧目录带过去
-        [[ -f "$is_core_dir/bin/tls.cer" ]] && { cp -a "$is_core_dir/bin/tls.cer" "$tmpdir/new-bin/tls.cer" || err "备份自签证书失败, 原版本未改动."; }
-        [[ -f "$is_core_dir/bin/tls.key" ]] && { cp -a "$is_core_dir/bin/tls.key" "$tmpdir/new-bin/tls.key" || err "备份自签私钥失败, 原版本未改动."; }
+        # 旧 bin 里自备的文件 (自签证书等) 不在核心包里, 换入前全部带过去;
+        # 新包里已有的同名文件以新包为准, 不覆盖
+        local old_file
+        for old_file in "$is_core_dir/bin"/* "$is_core_dir/bin"/.[!.]*; do
+            [[ -e "$old_file" || -L "$old_file" ]] || continue
+            [[ -e "$tmpdir/new-bin/$(basename "$old_file")" || -L "$tmpdir/new-bin/$(basename "$old_file")" ]] && continue
+            cp -a "$old_file" "$tmpdir/new-bin/" || err "保留旧核心目录文件失败: $old_file, 原版本未改动."
+        done
         [[ -f "$tmpdir/new-bin/tls.cer" ]] && { chmod 644 "$tmpdir/new-bin/tls.cer" || err "设置证书权限失败, 原版本未改动."; }
         [[ -f "$tmpdir/new-bin/tls.key" ]] && { chmod 600 "$tmpdir/new-bin/tls.key" || err "设置私钥权限失败, 原版本未改动."; }
         chmod 755 "$tmpdir/new-bin" "$tmpdir/new-bin/$is_core" || err "解压 ${name} 失败, 原版本未改动."

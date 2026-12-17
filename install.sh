@@ -78,6 +78,25 @@ load() {
     . "$is_sh_dir/src/$1"
 }
 _wget() {
+    # wget 不认 socks5 代理, 用 curl -x 代替 (参数只用到下面这几种, 逐个翻译)
+    if [[ $proxy == socks5://* || $proxy == socks5h://* ]]; then
+        local args=(-fL)
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+            -qO-) args+=(-sS) ;;
+            -4 | -6) args+=("$1") ;;
+            -t) args+=(--retry "$(( $2 > 0 ? $2 - 1 : 0 ))"); shift ;;
+            -T) args+=(--connect-timeout "$2" --max-time "$2"); shift ;;
+            --show-progress) args+=(--progress-bar) ;;
+            -c) args+=(-C -) ;;
+            -O) args+=(-o "$2"); shift ;;
+            *) args+=("$1") ;;
+            esac
+            shift
+        done
+        curl -x "$proxy" "${args[@]}"
+        return
+    fi
     [[ $proxy ]] && export https_proxy="$proxy"
     wget "$@"
 }
@@ -119,16 +138,20 @@ install_pkg() {
     if [[ $cmd == *yum* ]]; then
         # yum update 会全系统升级，这里只刷新缓存、只装缺的包；-q 保留报错输出
         yum makecache -q
-        yum install epel-release -y -q
     else
         for _ in $(seq 1 30); do
             fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock &>/dev/null || break
             sleep 2
         done
-        "$cmd" update -qq
+        "$cmd" -o DPkg::Lock::Timeout=120 update -qq
     fi
     for _ in 1 2 3; do
-        if "$cmd" install -y -q "${missing[@]}"; then
+        if [[ $cmd == *yum* ]]; then
+            "$cmd" install -y -q "${missing[@]}"
+        else
+            "$cmd" -o DPkg::Lock::Timeout=120 install -y -q "${missing[@]}"
+        fi
+        if [[ $? == 0 ]]; then
             >"$is_pkg_ok"
             break
         fi
@@ -138,8 +161,8 @@ install_pkg() {
 download() {
     case "$1" in
     core)
-        [[ ! $is_core_ver ]] && is_core_ver=$(_wget -qO- "${is_gh_api_url}/repos/${is_core_repo}/releases/latest?v=$RANDOM" | grep tag_name | egrep -o 'v[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?' | head -n1)
-        [[ ! $is_core_ver ]] && is_core_ver=$(_wget -qO- "${is_gh_url}/${is_core_repo}/releases/latest" | egrep -o 'releases/tag/v[0-9][0-9A-Za-z.-]*' | head -n1 | sed 's|releases/tag/||')
+        [[ ! $is_core_ver ]] && is_core_ver=$(_wget -T 10 -t 1 -qO- "${is_gh_api_url}/repos/${is_core_repo}/releases/latest?v=$RANDOM" | grep tag_name | grep -E -o 'v[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?' | head -n1)
+        [[ ! $is_core_ver ]] && is_core_ver=$(_wget -T 10 -t 1 -qO- "${is_gh_url}/${is_core_repo}/releases/latest" | grep -E -o 'releases/tag/v[0-9][0-9A-Za-z.-]*' | head -n1 | sed 's|releases/tag/||')
         [[ $is_core_ver ]] && link="${is_gh_url}/${is_core_repo}/releases/download/${is_core_ver}/${is_core}-${is_core_ver:1}-linux-${is_arch}.tar.gz"
         name=$is_core_name
         tmpfile=$tmpcore
@@ -169,8 +192,8 @@ download() {
 }
 get_ip() {
     local ip_line
-    ip_line=$(_wget -4 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
-    [[ -z $ip_line ]] && ip_line=$(_wget -6 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
+    ip_line=$(_wget -T 10 -t 1 -4 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
+    [[ -z $ip_line ]] && ip_line=$(_wget -T 10 -t 1 -6 -qO- https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' | head -n1)
     [[ -z $ip_line ]] && ip_line=$(hostname -I 2>/dev/null | awk '{print $1}')
     [[ $ip_line ]] && export ip="$ip_line"
 }
@@ -235,6 +258,13 @@ pass_args() {
             [[ -z ${2:-} ]] && {
                 err "($1) 缺少必需参数, 正确使用示例: [$1 http://127.0.0.1:30666 or -p socks5://127.0.0.1:30666]"
             }
+            case "$2" in
+            http://* | https://*) ;;
+            socks5://* | socks5h://*)
+                type -P curl >/dev/null || err "socks5 代理需要 curl, 请先安装 curl 或改用 http 代理."
+                ;;
+            *) err "($2) 不是有效的代理地址, 正确使用示例: [$1 http://127.0.0.1:30666 or -p socks5://127.0.0.1:30666]" ;;
+            esac
             proxy=$2
             shift 2
             ;;
@@ -377,7 +407,9 @@ main() {
     mkdir -p "$is_sh_dir" || { msg err "创建脚本目录失败."; exit_and_del_tmpdir; }
     chmod 755 "$is_core_dir" "$is_sh_dir" || { msg err "设置目录权限失败."; exit_and_del_tmpdir; }
     if [[ $local_install ]]; then
-        cp -rf "$PWD"/* "$is_sh_dir"/ || { msg err "复制本地脚本失败."; exit_and_del_tmpdir; }
+        mkdir -p "$is_sh_dir/src" || { msg err "创建脚本目录失败."; exit_and_del_tmpdir; }
+        cp -f "$PWD/$is_sh_name.sh" "$is_sh_dir/" || { msg err "复制本地脚本失败."; exit_and_del_tmpdir; }
+        cp -rf "$PWD/src/." "$is_sh_dir/src/" || { msg err "复制本地脚本失败."; exit_and_del_tmpdir; }
     else
         tar zxf "$is_sh_ok" -C "$is_sh_dir" || {
             msg err "解压 ${is_sh_name} 脚本失败."

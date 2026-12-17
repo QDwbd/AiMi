@@ -3,7 +3,7 @@ install_service() {
         echo "安装服务需要 ROOT 用户." >&2
         return 1
     fi
-    local unit_file tmp_unit unit_bak=
+    local unit_file tmp_unit unit_bak= unit_changed=
     case "$1" in
     "$is_core")
         unit_file=/lib/systemd/system/$is_core.service
@@ -32,6 +32,7 @@ User=root
 NoNewPrivileges=true
 ExecStart=$is_core_bin run -c $is_config_json -C $is_conf_dir
 Restart=on-failure
+RestartSec=5s
 RestartPreventExitStatus=1
 LimitNPROC=10000
 LimitNOFILE=1048576
@@ -53,6 +54,7 @@ Requires=network-online.target
 Type=notify
 User=root
 Group=root
+Environment=HOME=/root
 ExecStart=$is_caddy_bin run --environ --config $is_caddyfile --adapter caddyfile
 ExecReload=$is_caddy_bin reload --config $is_caddyfile --adapter caddyfile
 TimeoutStopSec=5s
@@ -78,15 +80,19 @@ EOF
             warn "已有 $unit_file 已备份为 $unit_bak"
         fi
         mv -f "$tmp_unit" "$unit_file" || { rm -f "$tmp_unit"; return 1; }
+        unit_changed=1
     fi
     if ! systemctl daemon-reload || ! systemctl enable "$1"; then
-        # 新 unit 已换入但生效失败: 有旧备份就恢复, 没有就删新 unit, 不留坏 unit
-        if [[ $unit_bak && -f "$unit_bak" ]]; then
-            cp -a "$unit_bak" "$unit_file"
-        elif [[ ! $unit_bak ]]; then
-            rm -f "$unit_file"
+        # unit 没变时 enable 失败不删原有好 unit; 换过新 unit 才回滚:
+        # 有旧备份就恢复, 没有就删新 unit, 不留坏 unit
+        if [[ $unit_changed ]]; then
+            if [[ $unit_bak && -f "$unit_bak" ]]; then
+                cp -a "$unit_bak" "$unit_file"
+            else
+                rm -f "$unit_file"
+            fi
+            systemctl daemon-reload
         fi
-        systemctl daemon-reload
         return 1
     fi
 }
