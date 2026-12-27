@@ -326,6 +326,9 @@ check_json_candidate() {
         for is_cj_f in "$is_conf_dir"/*.json; do
             [[ -e $is_cj_f ]] || continue
             [[ $is_cj_f == "$is_cj_dest" ]] && continue
+            # 改名更改 (如改端口): 旧文件写成功后会被删, 校验时排除, 否则新旧文件
+            # 同名出站 tag (public_key_*/relay-*) 撞车报 duplicate 拒绝写入
+            [[ $is_change && $is_config_file && $(basename "$is_cj_f") == "$is_config_file" && $(basename "$is_cj_dest") != "$is_config_file" ]] && continue
             cp -f "$is_cj_f" "$is_cj_stage/" || { rm -rf "$is_cj_stage"; return 1; }
         done
         cp -f "$is_cj_tmp" "$is_cj_stage/$(basename "$is_cj_dest")" || { rm -rf "$is_cj_stage"; return 1; }
