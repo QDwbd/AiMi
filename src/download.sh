@@ -27,7 +27,6 @@ get_latest_version() {
         unset name url repo
         return
     fi
-    # 完整解析版本号, 包括 v1.12.0-beta.1 这类预发布后缀, 不要截断
     latest_ver=$(_wget -T 10 -t 1 -qO- "$url" | grep tag_name | grep -E -o 'v[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?' | head -n1)
     if [[ ! $latest_ver && $repo ]]; then
         latest_ver=$(_wget -T 10 -t 1 -qO- "${is_gh_url}/${repo}/releases/latest" | grep -E -o 'releases/tag/v[0-9][0-9A-Za-z.-]*' | head -n1 | sed 's|releases/tag/||')
@@ -37,9 +36,7 @@ get_latest_version() {
     }
     unset name url repo
 }
-# 把暂存目录换到目标位置: 旧目录先移到备份处, 换入失败时移回旧目录
 _swap_dir() {
-    # $1 暂存目录 $2 目标目录 $3 旧目录备份位置
     if [[ -d "$2" ]]; then
         mv "$2" "$3" || return 1
     fi
@@ -65,11 +62,8 @@ download() {
         tmpfile=$tmpdir/$is_core.tar.gz
         link="${is_gh_url}/${is_core_repo}/releases/download/${latest_ver}/${is_core}-${latest_ver:1}-linux-${is_arch}.tar.gz"
         download_file
-        # 先解压到暂存目录, 成功后才整体换入, 不原地覆盖运行中的核心
         mkdir -p "$tmpdir/new-bin" || err "创建暂存目录失败, 原版本未改动."
         tar zxf "$tmpfile" --strip-components 1 -C "$tmpdir/new-bin" || err "解压 ${name} 失败, 原版本未改动."
-        # 旧 bin 里自备的文件 (自签证书等) 不在核心包里, 换入前全部带过去;
-        # 新包里已有的同名文件以新包为准, 不覆盖
         local old_file
         for old_file in "$is_core_dir/bin"/* "$is_core_dir/bin"/.[!.]*; do
             [[ -e "$old_file" || -L "$old_file" ]] || continue
@@ -93,7 +87,6 @@ download() {
         tmpfile=$tmpdir/sh.tar.gz
         link="${is_gh_url}/${is_sh_repo}/releases/download/${latest_ver}/code.tar.gz"
         download_file
-        # 同样先解压到暂存目录再整体换入, 不覆盖正在运行的脚本文件
         mkdir -p "$tmpdir/new-sh" || err "创建暂存目录失败, 原版本未改动."
         tar zxf "$tmpfile" -C "$tmpdir/new-sh" || err "解压 ${name} 失败, 原版本未改动."
         chmod 755 "$tmpdir/new-sh" "$tmpdir/new-sh/$is_sh_name.sh" || err "解压 ${name} 失败, 原版本未改动."
@@ -119,7 +112,6 @@ download() {
         mkdir -p "$tmpdir/new-caddy" || err "创建暂存目录失败, 原版本未改动."
         tar zxf "$tmpfile" -C "$tmpdir/new-caddy" || err "解压 ${name} 失败, 原版本未改动."
         chmod 755 "$tmpdir/new-caddy/caddy" || err "解压 ${name} 失败, 原版本未改动."
-        # 旧二进制先备份; 新文件经同目录临时文件改名换入, 失败时旧文件不受影响
         if [[ -f "$is_caddy_bin" ]]; then
             cp -a "$is_caddy_bin" "$tmpdir/caddy-old" || err "备份旧 ${name} 失败, 原版本未改动."
         fi

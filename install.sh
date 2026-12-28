@@ -23,7 +23,6 @@ warn() {
 }
 cmd=$(type -P apt-get || type -P yum)
 is_wget=$(type -P wget)
-# 环境检查放到参数解析之后调用，这样 -h/--help 和未知参数在任何情况下都能先处理
 check_env() {
     [[ $EUID != 0 ]] && err "当前非 ${yellow}ROOT用户.${none}"
     cmd=$(type -P apt-get || type -P yum)
@@ -78,7 +77,6 @@ load() {
     . "$is_sh_dir/src/$1"
 }
 _wget() {
-    # wget 不认 socks5 代理, 用 curl -x 代替 (参数只用到下面这几种, 逐个翻译)
     if [[ $proxy == socks5://* || $proxy == socks5h://* ]]; then
         local args=(-fL)
         while [[ $# -gt 0 ]]; do
@@ -136,7 +134,6 @@ install_pkg() {
     fi
     msg warn "安装依赖包 > ${missing[*]}"
     if [[ $cmd == *yum* ]]; then
-        # yum update 会全系统升级，这里只刷新缓存、只装缺的包；-q 保留报错输出
         yum makecache -q
     else
         for _ in $(seq 1 30); do
@@ -302,7 +299,6 @@ exit_and_del_tmpdir() {
     exit 0
 }
 main() {
-    # -h/--help 在任何位置都可用，不被 root/环境/已安装检查挡住
     local arg
     for arg in "$@"; do
         case "$arg" in
@@ -361,7 +357,6 @@ main() {
         }
     fi
     [[ ! $ip ]] && err "获取服务器 IP 失败，安装失败."
-    # 覆盖前先备份残缺安装留下的脚本/核心目录和已有的命令、jq，备份失败就不覆盖
     if [[ $is_partial_install && ( -d "$is_sh_dir" || -d "$is_core_dir/bin" ) ]]; then
         mkdir -p "$is_core_dir"
         backup_dir=$(mktemp -d "$is_core_dir/.backup.XXXXXX") || {
@@ -443,7 +438,6 @@ main() {
         msg err "安装 ${is_core_name} 服务失败."
         exit_and_del_tmpdir
     }
-    # 默认开启 BBR：内核支持时自动开启，不支持或开启失败时不影响安装
     _bbr_ver=$(uname -r)
     _bbr_major=${_bbr_ver%%.*}
     _bbr_minor=${_bbr_ver#*.}
@@ -457,7 +451,6 @@ main() {
     load core.sh
     add reality || { msg err "添加默认节点失败."; exit_and_del_tmpdir; }
     ls "$is_conf_dir"/*.json >/dev/null 2>&1 || { msg err "默认节点配置未生成, 安装失败."; exit_and_del_tmpdir; }
-    # 验证 sing-box 真跑起来了（add reality 后台重启，需等一会再查）
     is_install_ok=
     for i in 1 2 3 4 5; do
         sleep 2

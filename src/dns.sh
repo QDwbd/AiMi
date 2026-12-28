@@ -31,7 +31,6 @@ dns_alias() {
     esac
 }
 
-# 逗号列表逐项展开别名 (dns set gg,cf); 无点无冒号的裸词不是别名就报错
 dns_expand_list() {
     local item expanded out=
     local IFS=','
@@ -99,8 +98,6 @@ dns_new_server() {
          + (if ($type == "https" or $type == "h3") then {path:$path} else {} end)
          + (if (["tls","https","quic","h3"] | index($type)) and ($server | test("^([0-9]{1,3}\\.){3}[0-9]{1,3}$") | not) and ($server | contains(":") | not) then {tls:{server_name:$server}} else {} end)'
 }
-# 校验 DNS 地址：IP（v4/v6）或域名，前面可带 scheme、后面可带端口/路径。
-# scheme 只认 udp/tcp/tls/https/quic/h3，路径只允许 https/h3，端口 1-65535。
 is_dns_addr_valid() {
     local addr="$1" scheme= rest hostpart host port= path=
     [[ ${addr,,} == 'local' ]] && return 0
@@ -152,12 +149,10 @@ is_dns_addr_valid() {
         return 0
     fi
     if [[ $host == *:* ]]; then
-        # IPv6：不允许 :::、首尾单个冒号、:: 出现多次
         [[ $host == *:::* ]] && return 1
         [[ $host =~ ^:[^:] || $host =~ [^:]:$ ]] && return 1
         [[ ${host//::/} != "${host/::/}" ]] && return 1
         [[ $host =~ ^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$ ]] && return 0
-        # IPv4 嵌入式 IPv6，如 ::ffff:1.2.3.4 / 64:ff9b::1.2.3.4
         if [[ $host =~ ^([0-9a-fA-F]{0,4}:){1,6}([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
             local IFS=.
             local -a v4_octets=(${host##*:})
@@ -173,7 +168,6 @@ is_dns_addr_valid() {
     return 1
 }
 dns_set() {
-    # 多余参数不静默忽略 (如 dns set 1.1.1.1 8.8.8.8 应写成逗号分隔)
     if [[ $# -gt 2 || ( $# -eq 2 && ${1,,} != 'set' ) ]]; then
         err "无法识别 DNS 参数: $*"
         return 1
@@ -224,7 +218,6 @@ dns_set() {
     if [[ $is_dns_use != "none" ]]; then
         refresh_core_version
         if [[ ! $is_core_ver ]]; then
-            # 版本读不到不猜: 按已有配置格式走, 看不出就报错不写
             if jq -e '[.dns.servers[]? | has("address")] | any' "$is_config_json" >/dev/null 2>&1; then
                 unset is_new_dns
             elif jq -e '[.dns.servers[]? | has("type")] | any' "$is_config_json" >/dev/null 2>&1; then
@@ -238,9 +231,6 @@ dns_set() {
     if [[ $is_dns_use == "none" ]]; then
         is_tmp_dns_json=$(jq '.dns={} | del(.route.default_domain_resolver)' "$is_config_json")
     elif [[ $is_new_dns ]]; then
-        # 新版格式：自定义服务器带 tag，并设为 dns.final 与出站解析
-        # (route.default_domain_resolver)，否则出站解析仍走 local；
-        # 同时删掉残留的 dns.rules，避免旧规则覆盖新设置。
         is_dns_servers_json="[]"
         is_dns_count=0
         is_dns_final_tag=
@@ -280,8 +270,6 @@ dns_set() {
         [[ ! $is_dns_has_local ]] && is_dns_servers_json=$(jq '. + [{type:"local",tag:"local",prefer_go:true}]' <<<"$is_dns_servers_json")
         is_tmp_dns_json=$(jq --argjson s "$is_dns_servers_json" --arg f "$is_dns_final_tag" '.dns.servers=$s | .dns.final=$f | del(.dns.rules) | .route.default_domain_resolver=$f' "$is_config_json")
     else
-        # 旧版格式：final 为空时用第一个服务器，删掉残留的 final/rules
-        # 与新版才有的 default_domain_resolver，避免指向不存在的 tag。
         is_dns_servers_json="[]"
         is_dns_count=0
         is_dns_has_local=
@@ -317,7 +305,6 @@ dns_set() {
         err "DNS 配置生成失败，原配置未改动"
         return 1
     }
-    # 原子写入并按实际启动方式合并校验 (core.sh 的 write_json_file)
     if ! write_json_file "$is_config_json" "$is_tmp_dns_json"; then
         err "DNS 配置写入失败，原配置未改动"
         return 1

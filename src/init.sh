@@ -29,7 +29,6 @@ load() {
 _wget() {
     wget "$@"
 }
-# 只有帮助/版本/状态这类只读命令允许非 root; 其余管理命令必须 root
 is_cmd=${args[0]:-main}
 case "$is_cmd" in
 h | help | --help | v | ver | version | s | status)
@@ -68,33 +67,25 @@ is_caddy_dir=/etc/caddy
 is_caddy_repo=caddyserver/caddy
 is_caddyfile=$is_caddy_dir/Caddyfile
 is_caddy_conf=$is_caddy_dir/$author
-# Caddy 服务以 root 运行 (unit 里 HOME=/root), 数据目录固定按服务实际目录算,
-# 不随当前 shell 的 HOME/XDG_DATA_HOME 变, 否则找不到证书/卸载删不干净
 is_caddy_data=/root/.local/share/caddy
 [[ -f /lib/systemd/system/caddy.service ]] && is_caddy_service=1
 is_http_port=80
 is_https_port=443
 is_tls_cer=$is_core_dir/bin/tls.cer
 is_tls_key=$is_core_dir/bin/tls.key
-# 已有私钥权限过宽时顺手收紧 (仅 root 能改)
 if [[ $EUID == 0 && -f "$is_tls_key" ]]; then
     chmod 600 "$is_tls_key"
 fi
-# 自签证书只在真正需要时生成; core.sh 里如需在别处确保存在可直接调用此函数
 ensure_tls_cert() {
-    # sing-box generate tls-keypair 生成 ECDSA P-256; 旧的 Ed25519 自签证书在
-    # sing-box 1.14 Chrome QUIC 指纹下 Hysteria2 握手会失败, 检测到就换新并备份旧的
     local is_ed25519=
     if [[ -f "$is_tls_cer" && -f "$is_tls_key" ]]; then
         if [[ $(type -P openssl) ]] && openssl x509 -in "$is_tls_cer" -noout -text 2>/dev/null | grep -qi 'ED25519'; then
-            # 先生成新证书, 成功后才备份并替换旧的; 生成失败旧证书原样保留
             warn "检测到 Ed25519 自签证书, 重新生成 ECDSA 证书 (旧证书备份为 tls.cer.bak/tls.key.bak)."
             is_ed25519=1
         else
             return 0
         fi
     fi
-    # 只剩一个文件时覆盖前先备份现存的那个, 不静默冲掉
     if [[ -f "$is_tls_cer" && ! -f "$is_tls_key" ]]; then
         cp -f "$is_tls_cer" "$is_tls_cer.bak.$(date +%Y%m%d%H%M%S)" || return 1
     elif [[ -f "$is_tls_key" && ! -f "$is_tls_cer" ]]; then
@@ -126,23 +117,19 @@ ensure_tls_cert() {
     mv -f "$tls_key_tmp" "$is_tls_key" || { rm -f "$tls_key_tmp" "$tls_cer_tmp"; return 1; }
     mv -f "$tls_cer_tmp" "$is_tls_cer" || return 1
 }
-# 只读/查询类命令不生成证书; 只有会新建或改动节点、启动服务的命令才生成
 case "$is_cmd" in
 main)
-    # 核心缺失/损坏时菜单也要能进, 卸载和更新核心不能被证书生成挡住
     ensure_tls_cert || warn "自签证书生成失败 (核心可能缺失或损坏), 菜单中仍可卸载或更新核心."
     ;;
 a | add | no-auto-tls | relay | c | config | change | fix | fix-all | start | r | restart | t | test | fix-config.json)
     ensure_tls_cert || err "生成自签证书失败, 请检查 $is_core_bin 是否可用."
     ;;
 u | up | update | U | update.sh)
-    # 更新时也检测替换 Ed25519 旧证书; 核心还没装时生成不了不拦更新本身
     ensure_tls_cert || warn "自签证书检测/生成失败, 更新继续, 之后添加 TLS 节点时会再生成."
     ;;
 esac
 if [[ -f "$is_caddy_bin" && -d "$is_caddy_dir" && $is_caddy_service ]]; then
     is_caddy=1
-    # 只读/查询命令不修复 unit、不重启 Caddy, 只在会改动系统的命令时做
     case "$is_cmd" in
     h | help | --help | v | ver | version | s | status | i | info | url | ip | log | logerr | debug | get-port | gen | ssss | ss2022 | pbk | generate | check | format | completion)
         is_no_caddy_repair=1
@@ -150,14 +137,12 @@ if [[ -f "$is_caddy_bin" && -d "$is_caddy_dir" && $is_caddy_service ]]; then
     esac
     if [[ ! $is_no_caddy_repair ]] && ! grep -q -- '--adapter caddyfile' /lib/systemd/system/caddy.service; then
         if grep -qF "$is_caddyfile" /lib/systemd/system/caddy.service; then
-            # 是 AiMi 的 unit 但缺了 adapter 参数，修复它（写 unit/重启服务，仅 root 做）
             if [[ $EUID == 0 ]]; then
                 load systemd.sh
                 install_service caddy
                 systemctl restart caddy &
             fi
         else
-            # 用户自定义的 Caddy unit（不用 AiMi 的 Caddyfile），不改它，只提示
             warn "检测到 Caddy 使用自定义 unit（未用 AiMi 的 Caddyfile），未改动。如需 AiMi 管理 Caddy，请手动将 unit 改为使用 $is_caddyfile。"
         fi
     fi

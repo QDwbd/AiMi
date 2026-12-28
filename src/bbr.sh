@@ -1,6 +1,4 @@
 _open_bbr() {
-	# tcp_bbr/sch_fq 在部分发行版是可加载模块，未加载时先尝试加载，
-	# 失败也不退出（编进内核或容器里没有模块时由后面的检查判断）
 	modprobe tcp_bbr &>/dev/null
 	modprobe sch_fq &>/dev/null
 	local available
@@ -12,16 +10,11 @@ _open_bbr() {
 		return 1
 		;;
 	esac
-	# 先运行时生效并验证 bbr 和 fq 都真的生效，验证通过才写持久配置，
-	# 避免配置文件写了、实际没生效还报成功
 	sysctl -w net.ipv4.tcp_congestion_control=bbr net.core.default_qdisc=fq &>/dev/null
 	if [[ $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null) != bbr || $(sysctl -n net.core.default_qdisc 2>/dev/null) != fq ]]; then
 		_red "启用 BBR 优化失败: 运行时未完全生效 (tcp_congestion_control=$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null), default_qdisc=$(sysctl -n net.core.default_qdisc 2>/dev/null)), 未写入持久配置."
 		return 1
 	fi
-	# 持久配置写 /etc/sysctl.d/99-zz-aimi-bbr.conf (排序在 99-sysctl.conf 之后,
-	# 不会被 sysctl.d 其他文件覆盖); 先写新配置成功, 再清 /etc/sysctl.conf 里的
-	# 同名行避免冲突, 写失败时旧配置原样保留
 	mkdir -p /etc/sysctl.d || {
 		_red "BBR 已运行时生效, 但创建 /etc/sysctl.d 失败, 重启后会失效."
 		return 1
@@ -34,7 +27,6 @@ _open_bbr() {
 		return 1
 	}
 	if [[ -f /etc/sysctl.conf ]]; then
-		# 只删真正的配置行 (行首锚点, 注释行不动); --follow-symlinks 保住软链本身
 		sed -i --follow-symlinks '/^[[:space:]]*-\?net\.ipv4\.tcp_congestion_control[[:space:]]*=/d; /^[[:space:]]*-\?net\.core\.default_qdisc[[:space:]]*=/d' /etc/sysctl.conf || {
 			_red "BBR 已运行时生效, 但清理 /etc/sysctl.conf 失败, 重启后可能失效."
 			return 1

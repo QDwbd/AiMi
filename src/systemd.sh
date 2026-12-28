@@ -70,7 +70,6 @@ EOF
     [[ -s "$tmp_unit" ]] || { rm -f "$tmp_unit"; return 1; }
     chmod 644 "$tmp_unit" || { rm -f "$tmp_unit"; return 1; }
     if [[ -f "$unit_file" ]] && cmp -s "$tmp_unit" "$unit_file"; then
-        # 内容没变就不覆盖, 也不留备份
         rm -f "$tmp_unit"
     else
         if [[ -f "$unit_file" ]]; then
@@ -83,8 +82,6 @@ EOF
         unit_changed=1
     fi
     if ! systemctl daemon-reload || ! systemctl enable "$1"; then
-        # unit 没变时 enable 失败不删原有好 unit; 换过新 unit 才回滚:
-        # 有旧备份就恢复, 没有就删新 unit, 不留坏 unit
         if [[ $unit_changed ]]; then
             if [[ $unit_bak && -f "$unit_bak" ]]; then
                 cp -a "$unit_bak" "$unit_file"

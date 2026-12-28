@@ -1,11 +1,9 @@
-# 域名格式校验：拒绝空格、换行、花括号、斜杠等会注入 Caddyfile 的字符
 caddy_is_domain() {
     [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?)*$ ]]
 }
 caddy_is_port() {
     [[ $1 =~ ^[0-9]+$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535))
 }
-# 上游站点：域名，可带 :端口
 caddy_is_upstream() {
     local is_caddy_up_host="$1" is_caddy_up_port=
     if [[ $is_caddy_up_host =~ ^(.+):([0-9]+)$ ]]; then
@@ -18,7 +16,6 @@ caddy_is_upstream() {
 caddy_config() {
     local is_caddy_target= is_caddy_backup= is_caddy_had_target= is_caddy_made_add=
     local is_caddy_validate_out= is_caddy_upstream=
-    # 先校验全部拼进 Caddyfile 的变量，非法直接拒绝、不落盘
     case $1 in
     new)
         caddy_is_port "$is_http_port" && caddy_is_port "$is_https_port" || {
@@ -74,10 +71,7 @@ caddy_config() {
             return 1
         }
         is_caddy_site_file=$is_caddy_conf/${is_cert_domain}.conf
-        # 该域名已有站点 (TLS 节点的反代或旧伪装站) 时绝不覆盖成伪装站:
-        # 站点还在, 调用方随后重启 Caddy 即可触发证书申请/续期.
         if [[ -f "$is_caddy_site_file" ]] && { grep -qiF "${is_cert_domain}:" "$is_caddy_site_file" || grep -qiF "${is_cert_domain} {" "$is_caddy_site_file"; }; then
-            # 节点站点 import 了 .add, 缺了 Caddy 起不来、证书也续不了, 补占位
             if grep -qF "import ${is_caddy_site_file}.add" "$is_caddy_site_file" && [[ ! -f "${is_caddy_site_file}.add" ]]; then
                 echo "#" >"${is_caddy_site_file}.add" || {
                     err "无法创建 Caddy 站点附加配置: ${is_caddy_site_file}.add"
@@ -86,7 +80,6 @@ caddy_config() {
             fi
             return 0
         fi
-        # 文件非空却认不出是该域名的站点 (可能是手写配置), 不覆盖, 报错让人确认
         if [[ -s "$is_caddy_site_file" ]] && grep -q '[^[:space:]#]' "$is_caddy_site_file"; then
             err "已有 Caddy 站点配置且无法确认属于 $is_cert_domain, 未覆盖: $is_caddy_site_file"
             return 1
@@ -112,7 +105,6 @@ caddy_config() {
         err "无法创建 Caddy 目录: $is_caddy_dir"
         return 1
     }
-    # 先备份原文件，校验失败时恢复原站点，不删原配置
     if [[ -f "$is_caddy_target" ]]; then
         is_caddy_backup=$(mktemp "$is_caddy_target.bak.XXXXXX") && cp -p "$is_caddy_target" "$is_caddy_backup" || {
             [[ $is_caddy_backup ]] && rm -f "$is_caddy_backup"
